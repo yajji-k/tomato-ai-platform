@@ -19,6 +19,8 @@ A support agent that settles refunds on a mock orders database. It is an ordinar
 
 The model must support tool calls.
 
+The live prompt is the `production` version of `refund-agent` in the prompt registry. Promoting another version changes the agent within 10 seconds, including its model and settings if that version names them. If the registry is down, the agent keeps the last version it saw, or the copy in `seed/prompts.json`.
+
 ## How a refund is decided
 
 The model reads the complaint and proposes a claim: an order, a reason and the affected items. It never proposes an amount. `issue_refund` then loads the order, applies `policy.py` and pays in one transaction.
