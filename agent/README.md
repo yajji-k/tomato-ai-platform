@@ -14,7 +14,7 @@ A support agent that settles refunds on a mock orders database. It is an ordinar
      -H 'Content-Type: application/json' -d '{}'
    ```
 
-3. Put the key in `AGENT_API_KEY` and run `uvicorn agent.app:app --port 8002`. Open http://localhost:8002.
+3. Put the key in `AGENT_API_KEY` and run `uvicorn agent.app:app --port 8002`. Open http://localhost:8002. With Docker, set the key in `.env`, run `docker compose up -d` and open http://localhost:8080/agent. The control plane is then on port 8080 too.
 4. `python -m agent.scenarios` runs nine whole conversations against the live gateway and checks the refunds that were really made.
 
 The model must support tool calls.

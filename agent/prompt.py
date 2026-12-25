@@ -60,6 +60,11 @@ class PromptSource:
             if messages:
                 self._current = Prompt(messages, int(body["version"]))
         except (aiohttp.ClientError, TimeoutError, KeyError, TypeError, ValueError) as e:
-            log.warning("prompt registry unavailable, keeping version %s: %r",
-                        self._current.version, e)  # fmt: skip
+            # Not the exception itself: aiohttp puts the request headers, and so the key, in it.
+            reason = getattr(e, "status", type(e).__name__)
+            log.warning(
+                "prompt registry unavailable (%s), keeping version %s",
+                reason,
+                self._current.version,
+            )
         return self._current

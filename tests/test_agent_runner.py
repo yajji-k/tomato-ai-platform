@@ -131,7 +131,7 @@ async def test_one_turn_at_a_time(agent, stub, new_chat):
     await agent.claim_turn(session_id)
 
 
-async def test_promoted_prompt_is_used_and_an_outage_keeps_it(agent, stub, new_chat):
+async def test_promoted_prompt_is_used_and_an_outage_keeps_it(agent, stub, new_chat, caplog):
     session_id, _, _ = await new_chat("asha")
     stub.prompt = {
         "version": 7,
@@ -147,6 +147,7 @@ async def test_promoted_prompt_is_used_and_an_outage_keeps_it(agent, stub, new_c
     agent._prompts._checked = float("-inf")
     await turn(agent, session_id, "Hi")
     assert stub.requests[-1][0]["X-Tomato-Prompt"] == "refund-agent@7"
+    assert "unavailable (404)" in caplog.text and "tmt_test" not in caplog.text
 
 
 async def test_http_api(agent, stub):

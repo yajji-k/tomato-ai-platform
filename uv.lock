@@ -1701,6 +1701,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "fastapi" },
     { name = "jsonschema" },
+    { name = "jsonschema-specifications" },
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "orjson" },
@@ -1726,13 +1727,14 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "jsonschema", specifier = ">=4.23" },
+    { name = "jsonschema-specifications", specifier = ">=2024.10" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "onnxruntime", specifier = ">=1.20" },
     { name = "orjson", specifier = ">=3.10" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "redis", specifier = ">=5.2" },
-    { name = "tokenizers", specifier = ">=0.21" },
+    { name = "tokenizers", specifier = ">=1.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 

@@ -6,7 +6,7 @@ Every part of the platform builds on this file. Change it in the same commit as 
 
 | Service | Module | Port | Owns |
 |---|---|---|---|
-| Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, everything else to the control plane |
+| Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, `/agent*` to the refund agent, everything else to the control plane |
 | Gateway (data plane) | `tomato.gateway.app` | 8000 | The hot path: auth, limits, guardrails, cache, routing, provider calls |
 | Control plane | `tomato.control.app` | 8001 | Teams, keys, budgets, routes, test hooks, prompt registry, admin UI and dashboard |
 | Trace worker | `tomato.worker.traces` | none | Moves trace events from Redis to Postgres |
@@ -14,7 +14,7 @@ Every part of the platform builds on this file. Change it in the same commit as 
 | Refund agent | `agent/` | 8002 | Reference app, all under `/agent`. Calls models only through the gateway |
 | Mock LLM | `tomato.mockllm.app` | 9100 | Fake providers for tests. Never enabled in production |
 
-`tomato.allinone` serves the gateway and control plane and runs the trace worker in one process, for a small host.
+`tomato.allinone` serves the gateway, control plane and refund agent and runs the trace worker in one process, for a small host.
 Python 3.12+, FastAPI, asyncpg (no ORM), Postgres 16 with pgvector, Redis 7. Settings are environment variables, listed in `.env.example` and read only in `tomato/common/settings.py`.
 
 **Where the hot path ends:** when the last byte is sent. Before that the gateway touches only its own memory, Redis, the provider, and Postgres on a key-cache miss or a semantic cache lookup. Traces go to an in-memory queue, then the Redis stream, then Postgres.
@@ -65,6 +65,7 @@ Errors use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`:
 | HTTP | `code` | When |
 |---|---|---|
 | 400 | `invalid_request` | Malformed body |
+| 400 | `provider_rejected_request` | Every provider tried refused the request as invalid |
 | 400 | `blocked_topic` | The team's policy blocks the topic |
 | 401 | `invalid_api_key` | Missing, unknown or revoked key |
 | 422 | `schema_validation_failed` | Output failed the JSON schema after one repair |
@@ -102,7 +103,7 @@ Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, 
 - `kind`: `request`, `eval`, `shadow`, `guardrail` (the gateway's own topic check; not charged to the team's budget)
 - `status`: `ok`, `error`, `blocked`, `rate_limited`, `budget_exceeded`, `cancelled`
 - `attempts`: `[{"provider", "model", "outcome", "status", "ms", "error"}]`, with `outcome` one of `ok`, `error`, `timeout`, `rate_limited`, `chaos`, `breaker_open`
-- `overhead_ms`: total time minus time spent waiting on providers
+- `overhead_ms`: time the gateway itself added. Total time minus time waiting on providers; for a stream, counted up to the first byte sent
 - `request_preview` and `response_preview` are redacted and cut to 2,000 characters. No other field holds message text.
 
 Error rate is `status = 'error'` over `kind = 'request'`. Spend by team is the sum of `cost_micro_inr`.

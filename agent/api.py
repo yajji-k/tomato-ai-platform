@@ -6,6 +6,7 @@ session id is the credential, and it is tied to that customer on the server.
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,6 +25,7 @@ from .llm import Gateway
 from .prompt import PromptSource
 from .runner import Agent, Busy, ChatFull
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/agent")
 PAGE = Path(__file__).parent / "page.html"
 _turns: set[asyncio.Task] = set()  # keeps running turns from being garbage collected
@@ -33,6 +35,8 @@ _turns: set[asyncio.Task] = set()  # keeps running turns from being garbage coll
 async def open_agent() -> AsyncIterator[Agent]:
     """Put the result on `app.state.agent` of whichever app includes the router."""
     s = get_settings()
+    if not s.agent_api_key:
+        log.warning("AGENT_API_KEY is not set, so the gateway will refuse the refund agent")
     pool = await create_pool()
     try:
         async with aiohttp.ClientSession() as http:

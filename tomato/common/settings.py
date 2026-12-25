@@ -41,6 +41,8 @@ class Settings:
         default_factory=lambda: float(_env("EVAL_DEFAULT_BUDGET_INR", "100"))
     )
 
+    # Longest a request waits for the semantic cache. Raise it if Postgres is far from the gateway.
+    cache_wait_ms: float = field(default_factory=lambda: float(_env("CACHE_WAIT_MS", "30")))
     request_deadline_s: float = field(
         default_factory=lambda: float(_env("REQUEST_DEADLINE_S", "180"))
     )
