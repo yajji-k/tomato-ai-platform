@@ -26,6 +26,7 @@ class Settings:
     )
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     admin_token: str = field(default_factory=lambda: _env("ADMIN_TOKEN", ""))
+    mcp_token: str = field(default_factory=lambda: _env("MCP_TOKEN", ""))
     eval_hooks: bool = field(default_factory=lambda: _flag("EVAL_HOOKS_ENABLED"))
     providers_file: str = field(
         default_factory=lambda: _env("PROVIDERS_FILE", str(ROOT / "config" / "providers.yaml"))

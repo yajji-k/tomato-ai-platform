@@ -46,6 +46,36 @@ python -m tomato.worker.evals    # queued eval runs, through the gateway
 
 `python -m tomato.control.seed` loads the refund agent's prompts and eval cases.
 
+## Ask an assistant (MCP)
+
+The control plane has a read-only [MCP](https://modelcontextprotocol.io) server at `/mcp`, so an assistant can answer "which team spent the most yesterday?", "why did support's requests fail?" or "which refund prompt is live?". Set `MCP_TOKEN` in `.env` to a long random value, then connect a client, for example Claude Code:
+
+```sh
+claude mcp add --transport http tomato http://localhost:8080/mcp --header "Authorization: Bearer $MCP_TOKEN"
+```
+
+| Token | Sees |
+|---|---|
+| `MCP_TOKEN` | Every team |
+| A team's API key | That team only |
+| `ADMIN_TOKEN` | Refused, so that an assistant never holds a token that can change things |
+
+Tools: `spend_by_team`, `usage_report`, `list_teams`, `find_traces`, `get_trace`, `live_prompts` and `provider_health`. Days are Indian days. No tool returns message text, not even redacted, because a prompt inside a trace could give the assistant instructions.
+
+## Personal data
+
+Phone numbers, emails, Aadhaar and PAN numbers become placeholders such as `[PHONE_1]` before a request leaves for a provider, and always in traces. This works in English, Hindi and Hinglish:
+
+| Written as | Example |
+|---|---|
+| Hindi digits | ९८७६५ ४३२१० |
+| Digit words, also Hinglish or English in Hindi letters | नौ आठ सात…, nau aath saat…, नाइन एट सेवन… |
+| Pairs, the way numbers are often said | अट्ठानवे सतहत्तर पैंसठ तैंतालीस इक्कीस |
+| Mixed, or with "double" and "triple" | 98765 चार तीन दो एक शून्य, डबल सात |
+| Emails in Hindi letters or spoken | राजेश@उदाहरण.भारत, राजेश एट जीमेल डॉट कॉम |
+
+One number gets one placeholder, however it is written. Names and street addresses are not detected.
+
 ## How a request flows
 
 1. **Key lookup** from memory (Postgres on a miss, refreshed at once when settings change).

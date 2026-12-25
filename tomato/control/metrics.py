@@ -49,7 +49,7 @@ coalesce(sum(saved_micro_inr), 0)::bigint AS saved
 WHERE = "FROM traces WHERE ts >= $1 AND ts < $2 AND ($3::uuid IS NULL OR team_id = $3)"
 
 
-def _shown(row) -> dict:
+def shown(row) -> dict:
     out = dict(row)
     out["spend_inr"] = to_inr(out.pop("cost"))
     out["saved_inr"] = to_inr(out.pop("saved"))
@@ -104,16 +104,16 @@ async def metrics(
     points = []
     t = start
     while t <= now:
-        points.append(_shown({**empty, "t": t, **found.get(t, {})}))
+        points.append(shown({**empty, "t": t, **found.get(t, {})}))
         t += bucket
     return {
         "range": range,
         "from": start,
         "to": now,
         "bucket_s": bucket.total_seconds(),
-        "totals": _shown(totals),
+        "totals": shown(totals),
         "series": points,
-        "teams": [_shown(r) for r in teams],
-        "models": [_shown(r) for r in models],
+        "teams": [shown(r) for r in teams],
+        "models": [shown(r) for r in models],
         "providers": [dict(r) for r in attempts],
     }

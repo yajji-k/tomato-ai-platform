@@ -8,7 +8,7 @@ Every part of the platform builds on this file. Change it in the same commit as 
 |---|---|---|---|
 | Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, `/agent*` to the refund agent, everything else to the control plane |
 | Gateway (data plane) | `tomato.gateway.app` | 8000 | The hot path: auth, limits, guardrails, cache, routing, provider calls |
-| Control plane | `tomato.control.app` | 8001 | Teams, keys, budgets, routes, test hooks, prompt registry, admin UI and dashboard |
+| Control plane | `tomato.control.app` | 8001 | Teams, keys, budgets, routes, test hooks, prompt registry, admin UI, dashboard and the MCP server |
 | Trace worker | `tomato.worker.traces` | none | Moves trace events from Redis to Postgres |
 | Eval runner | `tomato.worker.evals` | none | Background eval runs. Calls models only through the gateway |
 | Refund agent | `agent/` | 8002 | Reference app, all under `/agent`. Calls models only through the gateway |
@@ -104,6 +104,8 @@ Evals (`tomato/control/evals.py`, checks in `tomato/common/scoring.py`):
 Dashboard: `GET /api/admin/metrics?range=1h|24h|7d|30d&team_id`. The UI is at `/admin`.
 
 `python -m tomato.control.seed [directory]` loads prompts and datasets from JSON files, by default `agent/seed/`. It never changes a name that exists.
+
+MCP: `/mcp`, streamable HTTP, stateless, read only (`tomato/control/mcp.py`). `Authorization: Bearer` takes `MCP_TOKEN`, which sees every team, or a team key, which sees that team only. `ADMIN_TOKEN` is refused. Tools: `spend_by_team`, `usage_report`, `list_teams`, `find_traces`, `get_trace`, `live_prompts`, `provider_health`. None returns message text or a provider's error text.
 
 Reserved for other work: `/agent`.
 Add each as a FastAPI router in its own file under `tomato/control/` and include it in `tomato/control/app.py`.
