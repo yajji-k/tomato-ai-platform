@@ -1,0 +1,79 @@
+import { api, fmt, h, select, table, tag } from "./lib.js";
+
+const STATUSES = ["ok", "error", "blocked", "rate_limited", "budget_exceeded", "cancelled"];
+const PAGE = 50;
+
+const columns = [
+  ["Time", (t) => h("a", { href: `#/traces/${encodeURIComponent(t.trace_id)}` }, fmt.time(t.ts)), "nowrap"],
+  ["Team", (t) => t.team_name ?? "deleted team"],
+  ["Status", (t) => tag(t.status)],
+  ["Kind", (t) => t.kind],
+  ["Asked for", (t) => t.requested_model],
+  ["Answered by", (t) => t.cache === "hit" ? "cache" : t.provider && h("span", {}, `${t.provider}/${t.model}`, t.fallback && h("div", { class: "role" }, "fallback"))],
+  ["Tokens", (t) => fmt.n(t.total_tokens), "num"],
+  ["Cost", (t) => fmt.inr(t.cost_inr), "num"],
+  ["Latency", (t) => fmt.ms(t.latency_ms), "num"],
+];
+
+export async function traces(ctx) {
+  const [team, status, session] = ["team", "status", "session"].map((k) => ctx.params.get(k) || "");
+  const { teams } = await api("teams?include_eval=true");
+  const go = (change) => ctx.go({ team, status, session, ...change });
+  const list = h("section", { class: "panel" });
+  const query = new URLSearchParams({ limit: PAGE });
+  if (team) query.set("team_id", team);
+  if (status) query.set("status", status);
+  if (session) query.set("session_id", session);
+  const rows = [];
+  const more = async () => {
+    if (rows.length) query.set("before", rows.at(-1).ts);
+    const page = (await api(`traces?${query}`)).traces;
+    rows.push(...page);
+    list.replaceChildren(table(columns, rows, "No trace matches these filters."));
+    if (page.length === PAGE) list.append(h("div", {}, h("button", { onclick: more }, "Show older traces")));
+  };
+  ctx.root.append(
+    h("div", { class: "head" }, h("h1", {}, "Traces"), h("button", { onclick: ctx.reload }, "Refresh")),
+    h("div", { class: "row" },
+      select([["", "All teams"], ...teams.map((t) => [t.id, t.name])], team, { "aria-label": "Team", onchange: (e) => go({ team: e.target.value }) }),
+      select([["", "Any status"], ...STATUSES.map((v) => [v, v.replaceAll("_", " ")])], status, { "aria-label": "Status", onchange: (e) => go({ status: e.target.value }) }),
+      h("input", { placeholder: "Session id", "aria-label": "Session id", value: session, onchange: (e) => go({ session: e.target.value.trim() }) })),
+    list);
+  await more();
+}
+
+export async function traceDetail(ctx, id) {
+  const t = await api(`traces/${encodeURIComponent(id)}`);
+  const facts = [
+    ["Status", h("span", {}, tag(t.status), ` HTTP ${t.http_status}${t.error_code ? `, ${t.error_code}` : ""}`)],
+    ["Team", t.team_name ?? "deleted team"],
+    ["Route", `${t.route}${t.policy ? ` (${t.policy})` : ""}, asked for ${t.requested_model}`],
+    ["Answered by", t.provider ? `${t.provider}/${t.model}${t.fallback ? ", after a fallback" : ""}` : "no provider"],
+    ["Tokens", `${fmt.n(t.prompt_tokens)} in, ${fmt.n(t.completion_tokens)} out${t.usage_estimated ? " (estimated)" : ""}`],
+    ["Cost", `${fmt.inr(t.cost_inr)}${t.saved_inr ? `, ${fmt.inr(t.saved_inr)} saved` : ""}`],
+    ["Latency", `${fmt.ms(t.latency_ms)}: ${fmt.ms(t.provider_ms)} at the provider, ${fmt.ms(t.overhead_ms)} in the gateway`],
+    t.ttft_ms !== null && ["First token", fmt.ms(t.ttft_ms)],
+    ["Cache", `${t.cache}${t.cache_similarity ? `, similarity ${t.cache_similarity.toFixed(3)}` : ""}`],
+    Object.keys(t.pii).length > 0 && ["Redacted", Object.entries(t.pii).map(([k, v]) => `${v} × ${k}`).join(", ")],
+    t.blocked_topic && ["Blocked topic", t.blocked_topic],
+    t.schema_repaired && ["Output", "repaired once to match the JSON schema"],
+    t.prompt_name && ["Prompt", h("a", { href: `#/prompts/${encodeURIComponent(t.prompt_name)}` }, `${t.prompt_name} v${t.prompt_version}`)],
+    t.session_id && ["Session", h("a", { href: `#/traces?session=${encodeURIComponent(t.session_id)}` }, t.session_id)],
+    ["Kind", `${t.kind}${t.stream ? ", streamed" : ""}`],
+    ["Trace id", t.trace_id],
+  ].filter(Boolean);
+  ctx.root.append(
+    h("h1", {}, `Trace, ${fmt.time(t.ts)}`),
+    h("section", { class: "panel" }, h("dl", {}, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))),
+    h("section", { class: "panel" }, h("h2", {}, "Provider attempts"), table([
+      ["Provider", (a) => a.provider],
+      ["Model", (a) => a.model],
+      ["Outcome", (a) => tag(a.outcome)],
+      ["HTTP", (a) => a.status, "num"],
+      ["Time", (a) => fmt.ms(a.ms), "num"],
+      ["Error", (a) => a.error],
+    ], t.attempts, "No provider was called.")),
+    h("div", { class: "two" },
+      h("section", { class: "panel" }, h("h2", {}, "Request"), h("pre", {}, t.request_preview || "not recorded")),
+      h("section", { class: "panel" }, h("h2", {}, "Response"), h("pre", {}, t.response_preview || "not recorded"))));
+}

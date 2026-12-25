@@ -51,7 +51,7 @@ async def gateway(pool, monkeypatch):
     fake = FakeGateway(pool)
     app = web.Application()
     app.router.add_post("/v1/chat/completions", fake.handle)
-    runner = web.AppRunner(app)
+    runner = web.AppRunner(app, shutdown_timeout=0.1)  # some tests leave a call hanging
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
