@@ -75,41 +75,37 @@ If the policy tries Ollama first, requests 1 and 2 show two failed tries each an
 
 ## 3. How do you stop the cache from serving a wrong answer?
 
-**Short answer:** similarity alone never decides. Everything except the last user message must match exactly, including the team. Then the message must be close enough *and* pass word checks for what embeddings miss, such as swapped currencies. And some requests are never cached. It is not perfect, and I can show you where it fails.
+**Short answer:** similarity alone never decides. Everything except the last user message must match exactly, including the team. Then the two questions must be close in meaning *and* say the same thing word by word. Any difference the code doesn't recognise is a miss, so when in doubt we pay for a model call and don't risk a wrong answer.
 
-**Exact match first.** The key is a hash of the team, system prompt, earlier messages, model or policy, sampling settings, output format and A/B arm (`prepare` in [cache.py](../tomato/gateway/cache.py)). Another team can't get the answer, and a newly promoted prompt starts with an empty cache.
+**Exact match first.** The key is a hash of the team, system prompt, earlier messages, model or route, policy, sampling settings, output format and A/B arm (`prepare` in [cache.py](../tomato/gateway/cache.py)). Another team can't get the answer. A newly promoted prompt, or a changed route, starts with an empty cache.
 
-**Then similarity, then words.** The embedding must score at least the team's threshold, 0.87 by default. `safe_match` then rejects the pair if they disagree on:
+**Then similarity.** The embedding must score at least the team's threshold, 0.87 by default. No threshold is enough alone: different questions can score higher than real rewordings.
 
-- numbers
-- capitalised names and codes
-- negation
-- who, when, where or why
-- opposites from a fixed list, such as minimum and maximum
-- the order of the same words
+**Then the words.** `same_question` in [meaning.py](../tomato/gateway/meaning.py) reduces both questions to the words that decide the answer, in order. Politeness, filler and listed synonyms go. What is left must be equal.
 
 | Pair | Similarity | Result |
 |---|---|---|
-| "Convert USD to INR" / "Convert INR to USD" | 0.97 | Kept apart: order of names |
-| "What is the minimum order…" / "What is the maximum order…" | 0.95 | Kept apart: opposites |
-| "…open on Monday?" / "…open on Sunday?" | 0.95 | Kept apart: names |
+| "Convert USD to INR" / "Convert INR to USD" | 0.97 | Kept apart: other order |
+| "Is the restaurant open on saturday?" / "…on sunday?" | 0.93 | Kept apart: other word |
+| "Is chocolate safe for dogs?" / "…for cats?" | 0.89 | Kept apart: other word |
 
 **Never cached:** requests with tools, personal data or time words such as "today", and chaos tests. An answer is not stored if it was cut off or came from a fallback model. Entries expire after the team's TTL, one hour by default, and can be flushed at once.
 
-**Where it still fails.** Say this before they find it:
+**How well it works.** An earlier version compared only names, numbers and a list of opposites, and it answered the "sunday" question with the "saturday" answer. We found that while checking these docs and replaced it. On 40 near misses, the old check was wrong 15 times and the new one never. The price is fewer hits: it serves 21 of 30 rewordings, where the old one served 25. We wrote these pairs ourselves, so treat them as a check and not as proof. They are in [cache_pairs.py](../tests/cache_pairs.py).
 
-- **One ordinary lowercase word can slip through.** "Is the restaurant open on saturday?" and "…on sunday?" score 0.93. No word check applies, so the second gets the first one's answer. The same happens with "Is chocolate safe for dogs?" and "…cats?" (0.89). Of 36 near-miss pairs tried on 2026-12-25, chosen to be hard, 6 were wrongly matched. A higher threshold for the team reduces this, at the price of fewer hits. The proper fix is to compare all the meaningful words, not only names and opposites.
-- **Changing a route's models or policy keeps its old answers** until they expire. Flush the team's cache after such a change.
+**If they push:**
 
-Teams where a wrong answer is costly should turn the cache off or send `X-Tomato-Cache: bypass`. The refund agent does, because each answer depends on one customer's live orders.
+- *Can it still be wrong?* Yes, if a listed synonym means something else in some context. The list is short for that reason.
+- *What does it miss?* Synonyms it doesn't know ("apply a coupon" / "use a coupon") and other sentence shapes ("Do you accept cash?" / "Is cash accepted?"). Those go to a model.
+- *What if a wrong answer is really costly?* Turn the cache off for that team or send `X-Tomato-Cache: bypass`. The refund agent does, because each answer depends on one customer's live orders.
 
-**Show it:** ask "Convert USD to INR", then "Convert INR to USD", and look at `X-Tomato-Cache: miss` on the second. The pairs that must match and must not are in [test_cache.py](../tests/test_cache.py).
+**Show it:** ask "Convert USD to INR", then "Convert INR to USD", and look at `X-Tomato-Cache: miss` on the second. Then try "Is chocolate safe for dogs?" and "…cats?".
 
 ## 4. What breaks first at 10x traffic?
 
 **Short answer:** the providers, before anything of ours. One Ollama on one machine answers only a few requests at a time, and a free Gemini key has a small quota. In the platform itself, the gateway's CPU goes first. At 500 streams on the same machine nothing failed, but the added delay grew about ten times and the cache almost stopped finding reworded questions.
 
-**Measured on 2026-12-25** with [load_test.py](../scripts/load_test.py): a fake provider, two gateway processes, everything on one 4-core machine, one short run each.
+**Measured on 2026-12-25** with [load_test.py](../scripts/load_test.py): a fake provider, two gateway processes, everything on one 4-core machine, one short run each. The cache's word check was made stricter afterwards, and only the 50-stream burst was measured again: 35 and 44 ms in two runs.
 
 | Delay the gateway adds, p95 | 50 streams | 500 streams |
 |---|---|---|
@@ -136,15 +132,15 @@ The load generator shares those four cores, so part of the growth is the test it
 |---|---|
 | A provider | Fallback, then the breaker skips it |
 | Redis | Requests are served without limits, budgets, breakers or cache. Traces wait in memory |
-| Postgres | Requests go on for up to 10 s, until the keys in memory expire. **After that every request fails with a 500.** Keeping the last known keys during an outage would fix this |
+| Postgres | Keys used recently keep working for an hour (`KEY_GRACE_S`), and limits and budgets hold through Redis. A key this gateway has not seen gets a 503 with `Retry-After`. A gateway can't start without Postgres, and one that also loses its Redis connection forgets its keys |
 | Control plane, trace worker or eval runner | Requests go on |
 
 ## What was tested
 
 | | State on 2026-12-25 |
 |---|---|
-| Test suite | 233 tests pass, against real Postgres and Redis with fake providers |
-| Breaker timing, Redis outage, Postgres outage, wrong cache answers | Reproduced on a running gateway with fake providers |
+| Test suite | 247 tests pass, against real Postgres and Redis with fake providers |
+| Breaker timing, Redis outage, Postgres outage, near-miss questions, route changes | Checked on a running gateway with fake providers |
 | Gemini | Tested with the real API: plain, streamed, tools, JSON schema, fallback and token counts |
 | Ollama | **Not tested with a real one** |
 | Refund agent, evals, shadow and A/B on real models | **Not tested** |
