@@ -1,6 +1,39 @@
 # Tomato AI Platform
 
-An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cache and guardrails, plus the control plane that runs it. [CONTRACT.md](CONTRACT.md) describes the services, tables, APIs and events.
+An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cache and guardrails, plus the control plane that runs it.
+
+- [CONTRACT.md](CONTRACT.md): services, tables, APIs, headers, error codes and events
+- [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): where the hot path ends, the circuit breaker, wrong cache answers, and what breaks at 10x traffic
+- [agent/README.md](agent/README.md): the refund agent and its rules
+
+**Status, 2026-12-25.** All features below are built, and 233 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. Not tested yet: a real Ollama, and the agent, evals and experiments on real models. There is no public deployment yet.
+
+```
+apps, refund agent ──► gateway ──► Ollama, Gemini, Groq
+                        │   │
+     limits, breakers,  │   └─ traces ─► Redis stream ─► trace worker ─► Postgres
+     exact cache: Redis ┘                                                   ▲
+     keys, embeddings: Postgres                                             │
+admin UI, test hooks, MCP ──► control plane ────────────────────────────────┘
+eval runner ──► gateway
+```
+
+## Where each requirement is
+
+| | Requirement | Code | See it |
+|---|---|---|---|
+| M1 | Chat completions, streaming, tools, team keys | `tomato/gateway/chat.py`, `providers.py` | [Run it](#run-it-with-ollama) |
+| M2 | Policies, fallback, circuit breaker | `tomato/gateway/routing.py`, `tomato/common/breaker.py` | Send `X-Tomato-Chaos: fail-provider=<name>` |
+| M3 | Budgets and rate limits | `tomato/common/budget.py` | `GET /v1/usage` with a team key |
+| M4 | Semantic cache | `tomato/gateway/cache.py` | `X-Tomato-Cache` header; hit rate in `/v1/usage` and `/admin` |
+| M5 | Redaction, blocked topics, JSON schema repair | `tomato/common/pii.py`, `tomato/gateway/guardrails.py` | Redacted text under Traces |
+| M6 | Prompt registry and evals | `tomato/control/prompts.py`, `evals.py`, `tomato/worker/evals.py` | Prompts and Evals in `/admin` |
+| M7 | Traces and dashboard | `tomato/worker/traces.py`, `tomato/control/metrics.py` | Overview and Traces in `/admin` |
+| M8 | Refund agent | `agent/` | `/agent` |
+| G1 | Admin UI | `tomato/control/static/` | `/admin` |
+| G2 | Load test | `scripts/load_test.py` | [Load test](#load-test) |
+| G3 | Shadow traffic | `tomato/gateway/shadow.py` | Experiments in `/admin` |
+| Bonus | MCP server, A/B routing, Hindi personal data | `tomato/control/mcp.py`, `tomato/gateway/experiments.py`, `tomato/common/spoken.py` | [MCP](#ask-an-assistant-mcp), [A/B](#try-a-candidate-model-on-real-traffic), [Hindi](#personal-data) |
 
 ## Run it with Ollama
 
@@ -26,6 +59,12 @@ PROVIDERS_FILE=config/providers.mock.yaml docker compose --profile mock up --bui
 ```
 
 Providers, models and prices are in `config/providers.yaml`. Ollama has no list price, so it carries a small notional one that keeps budgets meaningful.
+
+## The refund agent
+
+A support agent that settles refunds on a mock orders database, at `/agent`. It is an ordinary team on the gateway, so each model call has a trace, grouped by chat. The model proposes a claim, and code decides the amount.
+
+It needs a team key in `AGENT_API_KEY` and a model that supports tool calls. [agent/README.md](agent/README.md) has the steps. The brief gives no refund policy, so the rules there are assumed.
 
 ## Prompts, evals and the dashboard
 
@@ -75,7 +114,7 @@ Phone numbers, emails, Aadhaar and PAN numbers become placeholders such as `[PHO
 | Mixed, or with "double" and "triple" | 98765 चार तीन दो एक शून्य, डबल सात |
 | Emails in Hindi letters or spoken | राजेश@उदाहरण.भारत, राजेश एट जीमेल डॉट कॉम |
 
-One number gets one placeholder, however it is written. Names and street addresses are not detected.
+One number gets one placeholder, however it is written. Names and street addresses are not detected. Only messages are redacted, not tool definitions, JSON schemas or images. The placeholder stays in the answer, so an app has to put the real value back itself.
 
 ## Try a candidate model on real traffic
 
@@ -104,13 +143,13 @@ Evals, chaos tests and requests that the candidate can't take (too long, tools, 
 4. **Semantic cache.** A request waits for it 20 ms at most, and not at all if too many others are ahead of it.
 5. **Routing:** models are ranked by the policy, and tried in turn until one answers.
 6. **JSON schema** answers are checked, and repaired once.
-7. **Trace:** queued in memory after the answer is settled, then Redis, then Postgres. If Redis is down, traces wait and requests go on.
+7. **Trace:** queued in memory after the answer is settled, then Redis, then Postgres. If Redis is down, traces wait and requests go on. Requests refused for a bad API key have no trace.
 
 **Circuit breaker.** One per provider, shared through Redis. It opens when a 30 s window has at least 5 failures and they are at least half of the calls. After 15 s it lets one probe through: success closes it, failure opens it for twice as long, up to 2 minutes. A 429 doesn't count as a failure. It pauses that one model for as long as the provider asks. Failures made with the chaos header count in a separate breaker for that team, so a test can't cut a provider off for everyone.
 
 **Fallback in streams.** The gateway switches providers freely until the first real output arrives. After that it can't without garbling the answer, so it sends an error event.
 
-**How the cache avoids wrong answers.** The team, earlier messages, system prompt, model or policy and settings must match exactly. Only the last user message may differ, and only if its embedding is close enough and it agrees on numbers, names, negation, opposites and word order. "Convert USD to INR" and "Convert INR to USD" score 0.97, and are still kept apart. Requests with tools, personal data or words like "today" are never cached.
+**How the cache avoids wrong answers.** The team, earlier messages, system prompt, model or policy and settings must match exactly. Only the last user message may differ, and only if its embedding is close enough and it agrees on numbers, names, negation, opposites and word order. "Convert USD to INR" and "Convert INR to USD" score 0.97, and are still kept apart. Requests with tools, personal data or words like "today" are never cached. This is not complete: see [known limits](#known-limits).
 
 ## Load test
 
@@ -130,6 +169,7 @@ The gateway adds **41 to 44 ms at p95** when 50 streams start at the same instan
 - **Machine:** one 4-core cloud container (Intel Xeon, 2.1 GHz) running everything: 2 gateway processes as in `compose.yaml`, Postgres, Redis, the control plane, the trace worker, the fake provider and the load generator. The cached answers per team are in the hundreds to low thousands.
 - **One gateway process is not enough for this burst.** In a single run it added 49 ms with cache lookups and 68 ms with the cache bypassed. `tomato.allinone` runs one process.
 - **A burst finds few reworded questions in the cache.** Each needs an embedding, about 1.5 ms of CPU, and 50 at once don't fit in the 20 ms a request may wait. At most 11 of 400 were found, and the rest went to a model. Spread out, all 500 were. Exact repeats are always found. `CACHE_WAIT_MS` trades one for the other.
+- **At 500 streams** on the same machine no request failed, but the added p95 grew to 451 ms for bursts with cache lookups. [What breaks first at 10x](docs/WALKTHROUGH.md#4-what-breaks-first-at-10x-traffic) has the numbers.
 
 Run it yourself, against a database with pgvector:
 
@@ -139,12 +179,28 @@ DATABASE_URL=... REDIS_URL=... uv run python scripts/load_test.py
 
 ## Known limits
 
+- **The cache can give a wrong answer when two questions differ by one ordinary lowercase word.** "Is the restaurant open on saturday?" and "...on sunday?" score 0.93 and pass the word checks. Raise the team's threshold, send `X-Tomato-Cache: bypass`, or turn the cache off where that matters.
+- Changing a route's models or policy keeps its cached answers until they expire. Flush the team's cache after such a change.
+- If Postgres is down, requests go on for up to 10 s, until the API keys in memory expire. After that they fail with a plain 500.
+- A provider that hangs delays fallback until its timeout: 120 s for Ollama (90 s to the first token of a stream) and 30 s for Gemini.
+- A budget is checked before a request, with an estimated cost. The last request can take a team slightly over.
+- Old traces are never deleted.
 - If Redis is down, requests are served without limits, budgets or breakers. That is a choice: an outage there should not stop every team.
 - The embedding model knows English only. Other languages get exact cache matches.
 - When a client leaves mid-stream, or a provider sends no token counts, usage is estimated and the trace says so.
 - Shadow calls share the provider with real ones. With a single local Ollama, the candidate competes for the same GPU, so keep the percentage low there.
 - A shadow run can't compare the tool calls of a streamed answer.
 - `n` above 1 is refused.
+
+## Before hosting it
+
+Not done yet. When it is:
+
+- Run at least two gateway processes, as `compose.yaml` does, and repeat the load test there. The Dockerfile's default command runs everything in one process.
+- Set `ADMIN_TOKEN` and `MCP_TOKEN` to different long random values.
+- Set `EVAL_HOOKS_ENABLED=true` for the challenge's tests. Anyone can then create a team that spends up to ₹100, so turn it off afterwards.
+- Set up at least two providers that the host can really reach. Compose always turns Ollama on; if the host has none, set `DOCKER_OLLAMA_BASE_URL=` (empty) in `.env`, or it is offered as a provider that can't answer.
+- Compose listens on `127.0.0.1` only and Caddy does no HTTPS, so put a proxy with HTTPS in front.
 
 ## Develop
 
