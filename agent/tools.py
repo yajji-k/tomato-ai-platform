@@ -11,7 +11,6 @@ from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 
 from . import policy, shop
 
-
 # "changed_mind" alone did not make a small model think of taste, so it filed "I didn't like it" as
 # bad_quality. This name does. The rules treat the two the same.
 DISLIKED = "did_not_like_it"
