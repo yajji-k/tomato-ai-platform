@@ -12,6 +12,17 @@ from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 from . import policy, shop
 
 
+# "changed_mind" alone did not make a small model think of taste, so it filed "I didn't like it" as
+# bad_quality. This name does. The rules treat the two the same.
+DISLIKED = "did_not_like_it"
+REASONS = {
+    **policy.REASONS,
+    "bad_quality": policy.REASONS["bad_quality"] + ". Never for taste or preference",
+    "changed_mind": "nothing was wrong; the customer no longer wants it",
+    DISLIKED: "the customer did not like the taste, spice or portion, but nothing was wrong",
+}
+
+
 def _order_id(value):
     """Accepts '10001', '#tmt-10001' and so on."""
     match = re.fullmatch(r"#?\s*(?:TMT[-\s]?)?(\d{1,9})", str(value).strip(), re.IGNORECASE)
@@ -32,14 +43,14 @@ class Item(BaseModel):
 
 class RefundArgs(BaseModel):
     order_id: Annotated[str, BeforeValidator(_order_id)]
-    reason: Literal[tuple(policy.REASONS)]
+    reason: Literal[tuple(REASONS)]
     items: Annotated[list[Item], BeforeValidator(_maybe_json)] = Field(default=[], max_length=50)
 
     def claim(self) -> policy.Claim:
         items: dict[int, int] = {}
         for item in self.items:
             items[item.line] = items.get(item.line, 0) + item.quantity
-        return policy.Claim(self.reason, items)
+        return policy.Claim("changed_mind" if self.reason == DISLIKED else self.reason, items)
 
 
 class EscalateArgs(BaseModel):
@@ -59,11 +70,11 @@ def _function(name: str, description: str, properties: dict, required: list[str]
 
 
 _CLAIM = {
-    "order_id": {"type": "string", "description": "For example TMT-10001"},
+    "order_id": {"type": "string", "description": "An order_id that list_orders returned"},
     "reason": {
         "type": "string",
-        "enum": list(policy.REASONS),
-        "description": "; ".join(f"{name}: {text}" for name, text in policy.REASONS.items()),
+        "enum": list(REASONS),
+        "description": "; ".join(f"{name}: {text}" for name, text in REASONS.items()),
     },
     "items": {
         "type": "array",
@@ -117,11 +128,15 @@ async def run_tool(
             return {"orders": await shop.list_orders(pool, customer)}
         if name in ("check_refund", "issue_refund"):
             parsed = RefundArgs.model_validate(args)
+            claim = parsed.claim()
             if name == "check_refund":
-                return await shop.check_refund(pool, customer, parsed.order_id, parsed.claim())
-            return await shop.issue_refund(
-                pool, customer, session_id, parsed.order_id, parsed.claim()
-            )
+                result = await shop.check_refund(pool, customer, parsed.order_id, claim)
+            else:
+                result = await shop.issue_refund(pool, customer, session_id, parsed.order_id, claim)
+            if result["code"] == "order_not_found":  # often an id the model made up
+                result["next"] = "Try again with the right order_id from this customer's orders."
+                result["orders"] = await shop.list_orders(pool, customer)
+            return result
         if name == "escalate_to_human":
             parsed = EscalateArgs.model_validate(args)
             return await shop.escalate(pool, customer, session_id, parsed.order_id, parsed.summary)

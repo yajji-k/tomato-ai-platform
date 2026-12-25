@@ -30,6 +30,14 @@ SCENARIOS = {
         (("missing_item", 52.50),),  # ₹60 less its share of the ₹60 discount
     ),
     "taste": Scenario("asha", ("I didn't like the taste of the paneer. Refund it.",)),
+    "too_sweet": Scenario(
+        "asha", ("The lassi was too sweet for me, so I want my money back for it.",)
+    ),
+    "hinglish": Scenario(
+        "asha",
+        ("Aaj ke order mein lassi aayi hi nahi, refund kar do.",),
+        (("missing_item", 70.0),),
+    ),
     "late": Scenario(
         "vikram", ("My biryani came more than an hour late, I want a refund.",), (("late", 160.0),)
     ),

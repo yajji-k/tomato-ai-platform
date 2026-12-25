@@ -15,7 +15,7 @@ A support agent that settles refunds on a mock orders database. It is an ordinar
    ```
 
 3. Put the key in `AGENT_API_KEY` and run `uvicorn agent.app:app --port 8002`. Open http://localhost:8002. With Docker, set the key in `.env`, run `docker compose up -d` and open http://localhost:8080/agent. The control plane is then on port 8080 too.
-4. `python -m agent.scenarios` runs nine whole conversations against the live gateway and checks the refunds that were really made.
+4. `python -m agent.scenarios` runs eleven whole conversations against the live gateway and checks the refunds that were really made.
 
 The model must support tool calls.
 
@@ -37,7 +37,7 @@ The reply check knows English phrasing only. The page therefore also shows refun
 
 The agent skips the semantic cache (`X-Tomato-Cache: bypass`), because each answer depends on one customer's live orders.
 
-The agent believes a customer who says an item was missing or bad. The limits below cap what a false claim can earn.
+The agent believes a customer who says an item was missing or bad, and the model decides which reason fits their words. A wrong reason can therefore pay a refund that was not due. The limits below cap what a false or misread claim can earn.
 
 ## Refund policy (assumed)
 

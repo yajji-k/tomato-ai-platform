@@ -64,6 +64,18 @@ async def test_frequent_refunds_are_escalated_in_code(pool, new_chat):
     assert (result["code"], result["sent_to_human"]) == ("many_refunds", True)
 
 
+async def test_dislike_is_refused_and_a_made_up_order_is_answered_with_real_ones(pool, new_chat):
+    session, customer, orders = await new_chat("asha")
+    claim = {"order_id": orders[0]["order_id"], "reason": "did_not_like_it"}
+    claim["items"] = [{"line": 1, "quantity": 1}]
+    result = await run_tool(pool, customer, session, "issue_refund", json.dumps(claim))
+    assert (result["code"], result["issued"]) == ("nothing_wrong", False)
+    claim["order_id"] = "TMT-1"
+    result = await run_tool(pool, customer, session, "issue_refund", json.dumps(claim))
+    assert result["code"] == "order_not_found"
+    assert [o["order_id"] for o in result["orders"]] == [o["order_id"] for o in orders]
+
+
 async def test_tools_accept_sloppy_arguments_and_explain_bad_ones(pool, new_chat):
     session, customer, orders = await new_chat("asha")
     number = orders[0]["order_id"].removeprefix("TMT-")
