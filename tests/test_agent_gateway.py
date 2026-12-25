@@ -3,7 +3,7 @@
 import aiohttp
 import orjson
 from agent_stub import call, say
-from conftest import PORTS
+from support import PORTS
 
 from agent import shop
 from agent.llm import Gateway

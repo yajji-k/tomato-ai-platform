@@ -1,6 +1,6 @@
 import orjson
 import pytest
-from conftest import sse_chunks
+from support import sse_chunks
 
 from tomato.common.pii import Redactor
 from tomato.gateway.guardrails import parse_verdict

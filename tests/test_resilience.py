@@ -1,6 +1,6 @@
 import asyncio
 
-from conftest import sse_chunks
+from support import sse_chunks
 
 CHAOS = {"X-Tomato-Chaos": "fail-provider=alpha"}
 
