@@ -1,0 +1,121 @@
+# Tomato AI Platform: shared contract
+
+Every part of the platform builds on this file. Change it in the same commit as the code it describes.
+
+## Services
+
+| Service | Module | Port | Owns |
+|---|---|---|---|
+| Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, everything else to the control plane |
+| Gateway (data plane) | `tomato.gateway.app` | 8000 | The hot path: auth, limits, guardrails, cache, routing, provider calls |
+| Control plane | `tomato.control.app` | 8001 | Teams, keys, budgets, routes, test hooks, prompt registry, admin UI and dashboard |
+| Trace worker | `tomato.worker.traces` | none | Moves trace events from Redis to Postgres |
+| Eval runner | `tomato.worker.evals` | none | Background eval runs. Calls models only through the gateway |
+| Refund agent | `agent/` | 8002 | Reference app. Calls models only through the gateway |
+| Mock LLM | `tomato.mockllm.app` | 9100 | Fake providers for tests. Never enabled in production |
+
+`tomato.allinone` serves the gateway and control plane and runs the trace worker in one process, for a small host.
+Python 3.12+, FastAPI, asyncpg (no ORM), Postgres 16 with pgvector, Redis 7. Settings are environment variables, listed in `.env.example` and read only in `tomato/common/settings.py`.
+
+**Where the hot path ends:** when the last byte is sent. Before that the gateway touches only its own memory, Redis, the provider, and Postgres on a key-cache miss or a semantic cache lookup. Traces go to an in-memory queue, then the Redis stream, then Postgres.
+
+## Migrations
+
+Plain SQL in `migrations/`, applied in name order by `python -m tomato.common.migrate`. A merged file never changes.
+`001`-`099` platform core, `100`-`199` prompts and evals, `200`-`299` refund agent.
+
+Core tables (see `001_core.sql`): `teams`, `api_keys`, `routes`, `semantic_cache`, `traces`.
+
+Planned tables, owned by the prompts and evals work:
+
+- `prompts(id, name unique, description, created_at)`
+- `prompt_versions(id, prompt_id, version int, messages jsonb, variables text[], model, params jsonb, created_at, unique(prompt_id, version))`. Never edited after creation
+- `prompt_labels(prompt_id, label, version, updated_at, primary key(prompt_id, label))`. Promotion moves the label `production`
+- `eval_datasets`, `eval_cases(dataset_id, variables jsonb, expected jsonb)`, `eval_runs`, `eval_results(run_id, case_id, prompt_version, model, passed, score, latency_ms, cost_micro_inr, trace_id)`
+
+The refund agent keeps its mock orders in the Postgres schema `shop`.
+
+**Money** is an integer number of micro-rupees (`*_micro_inr`, 1 ₹ = 1,000,000). APIs show rupees as `*_inr` decimals.
+
+## Gateway API
+
+`POST /v1/chat/completions`, `GET /v1/models`, `GET /v1/usage`, `GET /healthz`, `GET /readyz`. Auth: `Authorization: Bearer tmt_...`.
+
+How `model` is read, in order:
+
+1. The name of one of the team's routes: that route's policy and models.
+2. `cheapest`, `fastest` or `best`: that policy over all models.
+3. A known model (`gemini-2.5-flash-lite` or `gemini/gemini-2.5-flash-lite`): that model first, the rest as fallbacks.
+4. Anything else, such as `auto`: the team's policy.
+
+Request headers:
+
+| Header | Meaning |
+|---|---|
+| `X-Tomato-Chaos: fail-provider=<name>` | Treat that provider as failing for this request. Needs `EVAL_HOOKS_ENABLED` |
+| `X-Tomato-Cache: bypass` | Skip the semantic cache |
+| `X-Tomato-Session: <id>` | Groups traces, for example one agent run |
+| `X-Tomato-Prompt: <name>@<version>` | Records which prompt version was used |
+| `X-Tomato-Kind: eval` or `shadow` | Sets the trace kind. Default `request` |
+
+Response headers: `X-Tomato-Trace-Id`, `X-Tomato-Provider`, `X-Tomato-Model`, `X-Tomato-Cache` (`hit`, `miss`, `bypass`, `off`), `X-Tomato-Fallback` (`true`, `false`), `X-Tomato-Schema-Repaired`, and `X-RateLimit-Limit-Requests` / `X-RateLimit-Remaining-Requests`.
+
+Errors use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`:
+
+| HTTP | `code` | When |
+|---|---|---|
+| 400 | `invalid_request` | Malformed body |
+| 400 | `blocked_topic` | The team's policy blocks the topic |
+| 401 | `invalid_api_key` | Missing, unknown or revoked key |
+| 422 | `schema_validation_failed` | Output failed the JSON schema after one repair |
+| 429 | `rate_limit_exceeded` | Per-key requests per minute. Has `Retry-After` |
+| 429 | `budget_exceeded` | The team's ₹ or token budget is used up |
+| 503 | `all_providers_failed` | Every candidate failed |
+
+Use any OpenAI SDK with `base_url=<edge>/v1`.
+
+## Control plane API
+
+Test hooks, only when `EVAL_HOOKS_ENABLED=true`, no auth:
+
+- `POST /api/eval/team`, optional `{"rpm", "budget_inr", "blocked_topics"}` → `{"api_key"}`
+- `GET /api/eval/providers` → `{"providers": [...]}`
+
+Admin, `Authorization: Bearer $ADMIN_TOKEN`:
+
+- `GET|POST /api/admin/teams`, `GET|PATCH|DELETE /api/admin/teams/{id}`
+- `GET|POST /api/admin/teams/{id}/keys` (the key is shown once), `PATCH|DELETE /api/admin/keys/{id}`
+- `GET /api/admin/teams/{id}/routes`, `PUT|DELETE /api/admin/teams/{id}/routes/{name}`
+- `GET /api/admin/teams/{id}/usage`, `GET /api/admin/teams/{id}/cache`, `POST /api/admin/teams/{id}/cache/flush`
+- `GET /api/admin/providers` (models, prices, breaker state)
+- `GET /api/admin/traces?team_id&session_id&status&limit&before`, `GET /api/admin/traces/{trace_id}`
+
+Reserved for other work: `/api/admin/prompts*`, `/api/admin/evals*`, `/api/admin/metrics*`, `/admin` (UI), `/agent`.
+Add each as a FastAPI router in its own file under `tomato/control/` and include it in `tomato/control/app.py`.
+
+A config write publishes the team id on the Redis channel `tomato:config`, so gateways drop their cached copy at once.
+
+## Trace events
+
+Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, `e`, holding JSON whose keys are the columns of the `traces` table, plus `"v": 1`. `ts` is ISO 8601 UTC. The worker inserts with `ON CONFLICT DO NOTHING`, so delivering an event twice is safe.
+
+- `kind`: `request`, `eval`, `shadow`, `guardrail` (the gateway's own topic check; not charged to the team's budget)
+- `status`: `ok`, `error`, `blocked`, `rate_limited`, `budget_exceeded`, `cancelled`
+- `attempts`: `[{"provider", "model", "outcome", "status", "ms", "error"}]`, with `outcome` one of `ok`, `error`, `timeout`, `rate_limited`, `chaos`, `breaker_open`
+- `overhead_ms`: total time minus time spent waiting on providers
+- `request_preview` and `response_preview` are redacted and cut to 2,000 characters. No other field holds message text.
+
+Error rate is `status = 'error'` over `kind = 'request'`. Spend by team is the sum of `cost_micro_inr`.
+
+## Redis keys
+
+| Key | Holds |
+|---|---|
+| `rpm:{key_id}` | Sorted set, the last 60 s of requests |
+| `budget:{team_id}:{period}` | Hash `cost`, `tokens`, `requests`. Rebuilt from `traces` if lost |
+| `resv:{team_id}` | Sorted set of budget reservations for requests in flight |
+| `breaker:{scope}:{provider}` | Circuit breaker state |
+| `cool:{provider}/{model}` | Rate-limited by the provider until it expires |
+| `lat:{provider}/{model}` | Moving average latency, for `fastest` |
+| `cache:{team_id}:{epoch}:{hash}` | Exact-match cache entry |
+| `cachestats:{team_id}` | Hash `hit`, `miss` |

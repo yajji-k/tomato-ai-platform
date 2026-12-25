@@ -1,0 +1,57 @@
+"""Every environment variable the platform reads."""
+
+import os
+from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _flag(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name, "").strip().lower()
+    return value in {"1", "true", "yes", "on"} if value else default
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(name) or default
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = field(
+        default_factory=lambda: _env(
+            "DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato"
+        )
+    )
+    redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    admin_token: str = field(default_factory=lambda: _env("ADMIN_TOKEN", ""))
+    eval_hooks: bool = field(default_factory=lambda: _flag("EVAL_HOOKS_ENABLED"))
+    providers_file: str = field(
+        default_factory=lambda: _env("PROVIDERS_FILE", str(ROOT / "config" / "providers.yaml"))
+    )
+    embedding_dir: str = field(
+        default_factory=lambda: _env("EMBEDDING_DIR", str(ROOT / "models" / "all-MiniLM-L6-v2"))
+    )
+    usd_inr: float = field(default_factory=lambda: float(_env("USD_INR", "92.85")))
+
+    # Limits given to teams made by the public test hook when it does not say otherwise.
+    eval_default_rpm: int = field(default_factory=lambda: int(_env("EVAL_DEFAULT_RPM", "600")))
+    eval_default_budget_inr: float = field(
+        default_factory=lambda: float(_env("EVAL_DEFAULT_BUDGET_INR", "100"))
+    )
+
+    request_deadline_s: float = field(
+        default_factory=lambda: float(_env("REQUEST_DEADLINE_S", "180"))
+    )
+    retries_per_model: int = field(default_factory=lambda: int(_env("RETRIES_PER_MODEL", "1")))
+    breaker_min_failures: int = field(
+        default_factory=lambda: int(_env("BREAKER_MIN_FAILURES", "5"))
+    )
+    breaker_window_s: float = field(default_factory=lambda: float(_env("BREAKER_WINDOW_S", "30")))
+    breaker_open_s: float = field(default_factory=lambda: float(_env("BREAKER_OPEN_S", "15")))
+
+
+@cache
+def get_settings() -> Settings:
+    return Settings()
