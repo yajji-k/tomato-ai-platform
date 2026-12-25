@@ -17,7 +17,7 @@ Every part of the platform builds on this file. Change it in the same commit as 
 `tomato.allinone` serves the gateway, control plane and refund agent and runs the trace worker and eval runner in one process, for a small host.
 Python 3.12+, FastAPI, asyncpg (no ORM), Postgres 16 with pgvector, Redis 7. Settings are environment variables, listed in `.env.example` and read only in `tomato/common/settings.py`.
 
-**Where the hot path ends:** when the last byte is sent. Before that the gateway touches only its own memory, Redis, the provider, and Postgres on a key-cache miss or a semantic cache lookup. Traces go to an in-memory queue, then the Redis stream, then Postgres.
+**Where the hot path ends:** when the last byte is sent. Before that the gateway touches only its own memory, Redis, the provider, and Postgres. It needs Postgres when a key is not in memory, when a semantic cache lookup has new entries to read, and when a budget counter is missing from Redis. A team with blocked topics may also cost a model call. Traces go to an in-memory queue, then the Redis stream, then Postgres.
 
 ## Migrations
 
@@ -58,7 +58,7 @@ Request headers:
 | `X-Tomato-Prompt: <name>@<version>` | Records which prompt version was used |
 | `X-Tomato-Kind: eval` | Marks an eval call: trace kind `eval`, and no experiments |
 
-Response headers: `X-Tomato-Trace-Id`, `X-Tomato-Provider`, `X-Tomato-Model`, `X-Tomato-Cache` (`hit`, `miss`, `bypass`, `off`), `X-Tomato-Fallback` (`true`, `false`), `X-Tomato-Schema-Repaired`, `X-Tomato-Experiment` (`<id>/control` or `<id>/candidate`, in an A/B test), and `X-RateLimit-Limit-Requests` / `X-RateLimit-Remaining-Requests`.
+Response headers: `X-Tomato-Trace-Id`, `X-Tomato-Provider` and `X-Tomato-Model` (not on a cache hit), `X-Tomato-Cache` (`hit`, `miss`, `off`, or `bypass` when asked for or when the request must not be cached), `X-Tomato-Fallback` (`true`, `false`), `X-Tomato-Schema-Repaired`, `X-Tomato-Experiment` (`<id>/control` or `<id>/candidate`, in an A/B test), and `X-RateLimit-Limit-Requests` / `X-RateLimit-Remaining-Requests`.
 
 Errors use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`:
 
@@ -115,8 +115,7 @@ Dashboard: `GET /api/admin/metrics?range=1h|24h|7d|30d&team_id`. The UI is at `/
 
 MCP: `/mcp`, streamable HTTP, stateless, read only (`tomato/control/mcp.py`). `Authorization: Bearer` takes `MCP_TOKEN`, which sees every team, or a team key, which sees that team only. `ADMIN_TOKEN` is refused. Tools: `spend_by_team`, `usage_report`, `list_teams`, `find_traces`, `get_trace`, `live_prompts`, `provider_health`. None returns message text or a provider's error text.
 
-Reserved for other work: `/agent`.
-Add each as a FastAPI router in its own file under `tomato/control/` and include it in `tomato/control/app.py`.
+`/agent` belongs to the refund agent. Add a new API as a FastAPI router in its own file under `tomato/control/` and include it in `tomato/control/app.py`.
 
 A config write publishes the team id on the Redis channel `tomato:config`, so gateways drop their cached copy at once.
 
