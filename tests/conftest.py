@@ -16,11 +16,11 @@ import orjson
 import pytest
 import redis.asyncio as aioredis
 from agent_stub import agent, new_chat, pool, stub  # noqa: F401  (fixtures)
+from support import PORTS
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = os.environ.get("TEST_DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato_test")
 REDIS = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/5")
-PORTS = {"mock": 19100, "gateway": 18000, "control": 18001}
 ENV = {
     "DATABASE_URL": DB,
     "REDIS_URL": REDIS,
@@ -177,9 +177,3 @@ def admin_team(control):
         return team_id, r.json()["api_key"]
 
     return make
-
-
-def sse_chunks(response: httpx.Response) -> list[dict]:
-    lines = [line[6:] for line in response.text.splitlines() if line.startswith("data: ")]
-    assert lines[-1] == "[DONE]"
-    return [orjson.loads(line) for line in lines[:-1]]

@@ -2,7 +2,7 @@ import asyncio
 
 import openai
 import pytest
-from conftest import PORTS, sse_chunks
+from support import PORTS, sse_chunks
 
 TOOL = {
     "type": "function",

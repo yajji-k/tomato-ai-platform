@@ -74,7 +74,8 @@ python -m tomato.worker.evals    # queued eval runs, through the gateway
 ```sh
 uv sync
 uv run --no-project --with onnx --with onnxruntime python scripts/prepare_embedding_model.py
-TEST_DATABASE_URL=postgresql://... TEST_REDIS_URL=redis://localhost:6379/5 uv run pytest
+createdb tomato_test && createdb tomato_ops_test   # owned by user tomato, password tomato
+uv run pytest
 ```
 
-The tests start the real services with fake providers. They wipe the database they are given, which needs pgvector.
+The tests start the real services with fake providers. They wipe both databases, which need pgvector, and Redis databases 5 and 9. To use other addresses, set `TEST_DATABASE_URL`, `TEST_REDIS_URL`, `OPS_TEST_DATABASE_URL` and `OPS_TEST_REDIS_URL`.

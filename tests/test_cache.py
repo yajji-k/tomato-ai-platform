@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from conftest import sse_chunks
+from support import sse_chunks
 
 from tomato.common.settings import get_settings
 from tomato.gateway.cache import safe_match
