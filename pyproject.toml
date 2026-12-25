@@ -15,7 +15,7 @@ dependencies = [
   "orjson>=3.10",
   "pydantic>=2.9",
   "pyyaml>=6.0",
-  "redis>=5.2",
+  "redis[hiredis]>=5.2",
   "tokenizers>=1.0",
   "uvicorn[standard]>=0.32",
 ]
@@ -42,6 +42,7 @@ ignore = ["B008"]
 "tests/*" = ["ASYNC"]
 
 [tool.pytest.ini_options]
+addopts = "--import-mode=importlib"  # two folders have a test file of the same name
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

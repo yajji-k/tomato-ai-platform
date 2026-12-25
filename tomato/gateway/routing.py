@@ -144,6 +144,7 @@ class Executor:
     ):
         self.client, self.breaker, self.registry = client, breaker, registry
         self.settings = settings
+        self._background: set[asyncio.Task] = set()
 
     async def complete(self, plan: Plan, request: dict, run: Run) -> dict:
         async def call(model: Model) -> dict:
@@ -225,7 +226,10 @@ class Executor:
                     await asyncio.sleep(random.uniform(0.05, 0.1) * 2**n)
                 else:
                     ms = self._spent(run, started)
-                    await self._record(model, True, scope)
+                    if gate == "probe":  # closes the breaker, so the next request must see it
+                        await self._record(model, True, scope)
+                    else:
+                        self._record_soon(model, scope)
                     self._note(run, model, "ok", ms, 200)
                     run.model = model
                     return result
@@ -278,6 +282,12 @@ class Executor:
             return await self.breaker.record(model.provider, ok, scope)
         except (aioredis.RedisError, OSError):
             return "closed"
+
+    def _record_soon(self, model: Model, scope: str) -> None:
+        """Counts a success without making the client wait for it."""
+        task = asyncio.create_task(self._record(model, True, scope))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def _cool_down(self, model: Model, seconds: float) -> None:
         try:

@@ -1,11 +1,15 @@
 import asyncio
+from uuid import UUID
 
 import pytest
 from support import sse_chunks
 
+from tomato.common.db import create_pool
+from tomato.common.redis import create_redis
 from tomato.common.settings import get_settings
-from tomato.gateway.cache import safe_match
+from tomato.gateway.cache import SemanticCache, prepare, safe_match
 from tomato.gateway.embeddings import Embedder
+from tomato.gateway.teams import TeamStore
 
 THRESHOLD = 0.87
 
@@ -134,3 +138,73 @@ async def test_ttl_threshold_flush_and_off(gateway, control, admin_team):
     await control.patch(f"/api/admin/teams/{team_id}", json={"cache_enabled": False})
     await asyncio.sleep(0.1)
     assert (await gateway.chat(key, a)).headers["x-tomato-cache"] == "off"
+
+
+@pytest.fixture
+async def two_gateways(services, embedder):
+    """The caches of two gateway processes, which share Postgres and Redis but not memory."""
+    pool, clients = await create_pool(), [create_redis(), create_redis()]
+    yield pool, [SemanticCache(client, pool, embedder) for client in clients]
+    for client in clients:
+        await client.aclose()
+    await pool.close()
+
+
+def looked_up(team, text):
+    body = {"model": "auto", "messages": [{"role": "user", "content": text}]}
+    return prepare(team, body, has_pii=False)
+
+
+async def test_a_new_answer_reaches_the_other_gateway_at_once(two_gateways, new_team):
+    pool, (a, b) = two_gateways
+    team = await TeamStore(pool).by_key(await new_team())
+    pairs = [SAME[0], SAME[4], SAME[5], SAME[6]]
+    for number, (stored, reworded) in enumerate(pairs):  # b already holds the earlier ones
+        await a.store(team, looked_up(team, stored), {"content": str(number)}, 7)
+        lookup = looked_up(team, reworded)
+        assert await b._find(team, lookup), reworded
+    for number, (_, reworded) in enumerate(pairs):
+        found = await b._find(team, looked_up(team, reworded))
+        assert found["response"] == {"content": str(number)} and found["cost_micro_inr"] == 7
+
+
+async def test_an_answer_deleted_everywhere_is_not_served_from_memory(two_gateways, new_team):
+    pool, (a, _) = two_gateways
+    team = await TeamStore(pool).by_key(await new_team())
+    stored, reworded = SAME[0]
+    lookup = looked_up(team, stored)
+    await a.store(team, lookup, {"content": "x"}, 1)
+    assert await a._find(team, looked_up(team, reworded))
+    await a.redis.delete(lookup.exact_key)
+    assert await a._find(team, looked_up(team, reworded))  # Postgres still has it
+    await pool.execute("DELETE FROM semantic_cache WHERE team_id = $1", UUID(team.id))
+    assert await a._find(team, looked_up(team, reworded)) is None
+
+
+async def test_a_lookup_that_would_wait_too_long_is_a_miss_at_once(
+    two_gateways, new_team, monkeypatch
+):
+    pool, (a, _) = two_gateways
+    team = await TeamStore(pool).by_key(await new_team())
+    stored, reworded = SAME[0]
+    await a.store(team, looked_up(team, stored), {"content": "x"}, 1)
+    monkeypatch.setattr(a.embedder, "queue_ms", lambda: 1000.0)
+    lookup = looked_up(team, reworded)
+    assert not await a.find(team, lookup)
+    assert lookup.embedding is None
+    exact = looked_up(team, stored)
+    assert await a.find(team, exact) and exact.similarity == 1.0
+
+
+async def test_a_failed_embedding_does_not_stop_the_next(embedder, monkeypatch):
+    def fail(texts):
+        raise ValueError("broken")
+
+    with monkeypatch.context() as m:
+        m.setattr(embedder, "_embed", fail)
+        with pytest.raises(ValueError, match="broken"):
+            await embedder.embed("one")
+    many = await asyncio.gather(*(embedder.embed(f"question {i}") for i in range(20)))
+    alone = await embedder.embed("question 7")
+    assert all(v is not None for v in many) and float(many[7] @ alone) > 0.98
+    assert embedder._submitted == embedder._finished

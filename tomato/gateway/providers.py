@@ -8,7 +8,7 @@ from typing import Any
 import aiohttp
 import orjson
 
-from tomato.common.registry import Model, Provider
+from tomato.common.registry import Model, Provider, proxy_for
 
 # Google documents this value for history that has no signature, such as calls another model made.
 GEMINI_NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
@@ -108,6 +108,7 @@ class ProviderClient:
             data=orjson.dumps(body),
             headers=headers,
             timeout=timeout,
+            **proxy_for(provider.base_url),
         )
 
     async def complete(self, provider: Provider, body: dict) -> dict:

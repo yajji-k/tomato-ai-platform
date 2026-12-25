@@ -144,6 +144,6 @@ Error rate is `status = 'error'` over `kind = 'request'`. Latency percentiles co
 | `cool:{provider}/{model}` | Rate-limited by the provider until it expires |
 | `lat:{provider}/{model}` | Moving average latency, for `fastest` |
 | `cache:{team_id}:{epoch}:{hash}` | Exact-match cache entry |
-| `cachectx:{team_id}:{context}` | Set while the semantic cache holds something to compare with |
+| `cachectx:{team_id}:{context}` | Counts answers stored for the semantic cache to compare with, so gateways know when to read new ones |
 | `cachestats:{team_id}` | Hash `hit`, `miss` |
 | `shadow:{experiment_id}` | Hash `cost` (rebuilt from `traces` if lost), `skipped` |

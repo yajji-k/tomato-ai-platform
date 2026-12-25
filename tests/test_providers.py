@@ -2,7 +2,7 @@
 
 from aiohttp import ClientSession, web
 
-from tomato.common.registry import Model, Provider, Registry, parse_size
+from tomato.common.registry import Model, Provider, Registry, parse_size, proxy_for
 from tomato.gateway.providers import GEMINI_NO_SIGNATURE, build_body, read_usage
 from tomato.gateway.routing import Router
 
@@ -136,3 +136,19 @@ async def test_ollama_models_are_discovered(unused_tcp_port):
 
 def test_parse_size():
     assert (parse_size("8.0B"), parse_size("500M"), parse_size("")) == (8.0, 0.5, 0.0)
+
+
+def test_the_proxy_comes_from_the_environment(monkeypatch):
+    for name in ("no_proxy", "NO_PROXY", "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("https_proxy", "http://me:secret@proxy.test:3128")
+    monkeypatch.setenv("no_proxy", "inside.test")
+    proxy_for.cache_clear()
+    try:
+        used = proxy_for("https://outside.test/v1")
+        assert str(used["proxy"]) == "http://proxy.test:3128"
+        assert used["proxy_auth"].login == "me"
+        assert proxy_for("https://inside.test/v1") == {}
+        assert proxy_for("http://outside.test/v1") == {}
+    finally:
+        proxy_for.cache_clear()
