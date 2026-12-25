@@ -1,14 +1,20 @@
 """Rate limits and budgets. Redis holds the live counters; the traces table can rebuild them."""
 
+import asyncio
+import logging
 import time
 from dataclasses import dataclass
 
 import asyncpg
 import redis.asyncio as aioredis
 
+from .db import DB_ERRORS
 from .money import period_start, to_inr
 
+log = logging.getLogger("tomato.budget")
+
 WINDOW_MS = 60_000
+HYDRATE_WAIT_S = 2
 RESERVATION_MS = 300_000  # frees the reservation of a gateway that died mid-request
 COUNTER_TTL_S = 40 * 86400
 
@@ -19,7 +25,10 @@ local now, id = tonumber(ARGV[1]), ARGV[2]
 local rpm, max_cost, max_tokens = tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5])
 local est_cost, est_tokens = tonumber(ARGV[6]), tonumber(ARGV[7])
 
-if redis.call('HEXISTS', budget_key, 'cost') == 0 then return {'hydrate', 0, 0} end
+if redis.call('HEXISTS', budget_key, 'cost') == 0 then
+  if ARGV[10] ~= 'without_spend' then return {'hydrate', 0, 0} end
+  max_cost, max_tokens = -1, -1
+end
 
 redis.call('ZREMRANGEBYSCORE', rpm_key, '-inf', now - tonumber(ARGV[8]))
 local used = redis.call('ZCARD', rpm_key)
@@ -68,6 +77,7 @@ class Admission:
     reservation: str
     budget_key: str
     resv_key: str
+    counted: bool = True  # False when the counters are missing and can't be rebuilt now
 
 
 def budget_key(team_id: str, period: str) -> str:
@@ -121,14 +131,27 @@ class Limiter:
             WINDOW_MS,
             RESERVATION_MS,
         ]
+        counted = True
         keys = [f"rpm:{key_id}", bkey, rkey]
         outcome, used, wait = await self._admit(keys=keys, args=args)
         if outcome == "hydrate":
-            await hydrate(self.redis, self.pool, team_id, period, bkey)
-            outcome, used, wait = await self._admit(keys=keys, args=args)
-        return Admission(outcome, used, wait, f"{request_id}:{est_cost}:{est_tokens}", bkey, rkey)
+            try:
+                async with asyncio.timeout(HYDRATE_WAIT_S):
+                    await hydrate(self.redis, self.pool, team_id, period, bkey)
+                outcome, used, wait = await self._admit(keys=keys, args=args)
+            except DB_ERRORS as e:
+                # Spend so far is unknown. The rate limit still holds. Nothing is counted, because a
+                # counter that starts at 0 now would hide the earlier spend for the whole period.
+                # The traces keep the cost, and the counters are rebuilt from them later.
+                log.error("budget of %s not checked: %s", team_id, type(e).__name__)
+                counted = False
+                outcome, used, wait = await self._admit(keys=keys, args=[*args, "without_spend"])
+        reservation = f"{request_id}:{est_cost}:{est_tokens}"
+        return Admission(outcome, used, wait, reservation, bkey, rkey, counted)
 
     async def settle(self, a: Admission, cost: int, tokens: int) -> None:
+        if not a.counted:
+            return
         await self._settle(
             keys=[a.budget_key, a.resv_key],
             args=[a.reservation, cost, tokens, COUNTER_TTL_S],

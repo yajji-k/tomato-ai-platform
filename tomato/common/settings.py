@@ -42,6 +42,8 @@ class Settings:
         default_factory=lambda: float(_env("EVAL_DEFAULT_BUDGET_INR", "100"))
     )
 
+    # How long known API keys keep working while Postgres can't be reached.
+    key_grace_s: float = field(default_factory=lambda: float(_env("KEY_GRACE_S", "3600")))
     # Longest a request waits for the semantic cache. Raise it if Postgres is far from the gateway.
     cache_wait_ms: float = field(default_factory=lambda: float(_env("CACHE_WAIT_MS", "20")))
     request_deadline_s: float = field(

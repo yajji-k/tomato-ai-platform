@@ -22,7 +22,7 @@ from tomato.common.settings import get_settings
 from .cache import SemanticCache
 from .chat import ChatService
 from .embeddings import Embedder
-from .errors import GatewayError
+from .errors import GatewayError, internal_error
 from .guardrails import TopicGuard
 from .providers import ProviderClient
 from .routing import POLICIES, Executor, Router
@@ -150,6 +150,10 @@ async def usage(request: Request) -> Response:
     return _json(report)
 
 
+async def _unexpected(_: Request, __: Exception) -> Response:
+    return internal_error().response({})
+
+
 async def healthz(_: Request) -> Response:
     return _json({"ok": True})
 
@@ -170,6 +174,7 @@ async def readyz(request: Request) -> Response:
 
 app = Starlette(
     lifespan=lifespan,
+    exception_handlers={Exception: _unexpected},
     routes=[
         Route("/v1/chat/completions", chat_completions, methods=["POST"]),
         Route("/v1/models", list_models),

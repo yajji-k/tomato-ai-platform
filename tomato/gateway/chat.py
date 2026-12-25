@@ -21,12 +21,12 @@ from tomato.common.registry import Model, Registry
 from tomato.common.settings import Settings
 
 from .cache import Lookup, SemanticCache, prepare
-from .errors import GatewayError, bad_request
+from .errors import GatewayError, bad_request, internal_error
 from .experiments import Assignment, assign
 from .guardrails import OutputSchema, TopicGuard
 from .providers import ProviderError, read_usage
 from .routing import Executor, Plan, Router, Run, estimate_tokens
-from .teams import Team, TeamStore
+from .teams import Team, TeamStore, TeamsUnavailable
 from .traces import TraceEmitter
 
 log = logging.getLogger("tomato.gateway")
@@ -136,13 +136,21 @@ class ChatService:
         except Exception as e:
             log.exception("request %s failed", call.trace_id)
             await self._finish(call, "error", 500, type(e).__name__)
-            return GatewayError(500, "internal_error", "Internal error", "server_error").response(
-                call.headers()
-            )
+            return internal_error().response(call.headers())
 
     async def authenticate(self, request: Request) -> Team:
         scheme, _, key = request.headers.get("authorization", "").partition(" ")
-        team = await self.teams.by_key(key.strip()) if scheme.lower() == "bearer" and key else None
+        try:
+            known = scheme.lower() == "bearer" and key
+            team = await self.teams.by_key(key.strip()) if known else None
+        except TeamsUnavailable:
+            raise GatewayError(
+                503,
+                "key_check_unavailable",
+                "The API key can't be checked right now. Try again shortly.",
+                "server_error",
+                headers={"Retry-After": "5"},
+            ) from None
         if not team:
             raise GatewayError(
                 401,

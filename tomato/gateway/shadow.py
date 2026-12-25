@@ -24,6 +24,7 @@ import orjson
 import redis.asyncio as aioredis
 
 from tomato.common.breaker import Breaker
+from tomato.common.db import DB_ERRORS
 from tomato.common.pii import redact
 from tomato.common.registry import Model
 
@@ -107,7 +108,7 @@ class Shadow:
                 await self._handle(job)
             except Skipped:
                 self._skipped[job.experiment.id] += 1
-            except (aioredis.RedisError, asyncpg.PostgresError, OSError, TimeoutError) as e:
+            except (aioredis.RedisError, *DB_ERRORS) as e:
                 # Without Redis the budget can't be checked, so nothing is spent.
                 log.warning("shadow call dropped: %s", type(e).__name__)
                 self._skipped[job.experiment.id] += 1

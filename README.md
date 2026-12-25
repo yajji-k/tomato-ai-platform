@@ -6,7 +6,7 @@ An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cac
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): where the hot path ends, the circuit breaker, wrong cache answers, and what breaks at 10x traffic
 - [agent/README.md](agent/README.md): the refund agent and its rules
 
-**Status, 2026-12-25.** All features below are built, and 233 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. Not tested yet: a real Ollama, and the agent, evals and experiments on real models. There is no public deployment yet.
+**Status, 2026-12-25.** All features below are built, and 247 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. Not tested yet: a real Ollama, and the agent, evals and experiments on real models. There is no public deployment yet.
 
 ```
 apps, refund agent ──► gateway ──► Ollama, Gemini, Groq
@@ -149,7 +149,7 @@ Evals, chaos tests and requests that the candidate can't take (too long, tools, 
 
 **Fallback in streams.** The gateway switches providers freely until the first real output arrives. After that it can't without garbling the answer, so it sends an error event.
 
-**How the cache avoids wrong answers.** The team, earlier messages, system prompt, model or policy and settings must match exactly. Only the last user message may differ, and only if its embedding is close enough and it agrees on numbers, names, negation, opposites and word order. "Convert USD to INR" and "Convert INR to USD" score 0.97, and are still kept apart. Requests with tools, personal data or words like "today" are never cached. This is not complete: see [known limits](#known-limits).
+**How the cache avoids wrong answers.** The team, earlier messages, system prompt, model or policy and settings must match exactly. Only the last user message may differ, and only if its embedding is close enough and it has the same words in the same order, apart from politeness, filler and listed synonyms (`tomato/gateway/meaning.py`). "Convert USD to INR" and "Convert INR to USD" score 0.97, and are still kept apart. Requests with tools, personal data or words like "today" are never cached. Changing a route's models or policy leaves its old answers behind at once.
 
 ## Load test
 
@@ -179,9 +179,8 @@ DATABASE_URL=... REDIS_URL=... uv run python scripts/load_test.py
 
 ## Known limits
 
-- **The cache can give a wrong answer when two questions differ by one ordinary lowercase word.** "Is the restaurant open on saturday?" and "...on sunday?" score 0.93 and pass the word checks. Raise the team's threshold, send `X-Tomato-Cache: bypass`, or turn the cache off where that matters.
-- Changing a route's models or policy keeps its cached answers until they expire. Flush the team's cache after such a change.
-- If Postgres is down, requests go on for up to 10 s, until the API keys in memory expire. After that they fail with a plain 500.
+- The cache compares questions word by word with a fixed list of synonyms. A listed synonym that is wrong in some context could still match two different questions. A rewording it doesn't know is a miss and costs a model call.
+- If Postgres is down, API keys used recently keep working for an hour (`KEY_GRACE_S`). Keys this gateway has not seen get a 503. A gateway can't start without Postgres, and one that also loses its Redis connection forgets the keys it had.
 - A provider that hangs delays fallback until its timeout: 120 s for Ollama (90 s to the first token of a stream) and 30 s for Gemini.
 - A budget is checked before a request, with an estimated cost. The last request can take a team slightly over.
 - Old traces are never deleted.
