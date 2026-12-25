@@ -46,7 +46,15 @@ class Gateway:
             headers["X-Tomato-Prompt"] = f"{NAME}@{prompt.version}"
         if fail_provider:
             headers["X-Tomato-Chaos"] = f"fail-provider={fail_provider}"
-        body = {"model": self._model, "messages": messages, "tools": tools, "temperature": 0}
+        # A promoted version can change the model and its settings, not what the agent relies on.
+        body = {
+            "temperature": 0,
+            **prompt.params,
+            "model": self._model if prompt.model == "auto" else prompt.model,
+            "messages": messages,
+            "tools": tools,
+            "stream": False,
+        }
         started = time.monotonic()
         try:
             async with self._http.post(
