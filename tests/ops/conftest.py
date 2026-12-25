@@ -28,7 +28,9 @@ REDIS = os.environ.get("OPS_TEST_REDIS_URL", "redis://localhost:6379/9")
 async def pool():
     pool = await asyncpg.create_pool(DATABASE, min_size=1, max_size=8, init=_setup)
     # The pool's codecs need no schema, so it can be rebuilt from the migrations here.
-    await pool.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    await pool.execute(
+        "DROP SCHEMA IF EXISTS shop CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"
+    )
     for path in sorted((ROOT / "migrations").glob("*.sql")):
         await pool.execute(path.read_text())
     yield pool
