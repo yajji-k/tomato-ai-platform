@@ -24,6 +24,17 @@ class Route:
 
 
 @dataclass(frozen=True)
+class Experiment:
+    id: str
+    kind: str  # shadow or ab
+    route: str | None  # None = all of the team's traffic
+    candidate: str
+    percent: float
+    judge_model: str | None = None
+    budget_micro_inr: int | None = None
+
+
+@dataclass(frozen=True)
 class Team:
     id: str
     key_id: str
@@ -40,6 +51,7 @@ class Team:
     cache_ttl_s: int
     cache_epoch: int
     routes: dict[str, Route] = field(default_factory=dict)
+    experiments: tuple[Experiment, ...] = ()
 
 
 class TeamStore:
@@ -63,7 +75,11 @@ class TeamStore:
         row = await self.pool.fetchrow(
             "SELECT t.*, k.id AS key_id, coalesce(k.rpm, t.default_rpm) AS rpm, "
             "(SELECT coalesce(jsonb_agg(jsonb_build_object('name', r.name, 'policy', r.policy, "
-            "'models', r.models)), '[]') FROM routes r WHERE r.team_id = t.id) AS routes "
+            "'models', r.models)), '[]') FROM routes r WHERE r.team_id = t.id) AS routes, "
+            "(SELECT coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'kind', e.kind, 'route', "
+            "e.route, 'candidate', e.candidate, 'percent', e.percent, 'judge_model', "
+            "e.judge_model, 'budget_micro_inr', e.budget_micro_inr)), '[]') FROM experiments e "
+            "WHERE e.team_id = t.id AND e.stopped_at IS NULL) AS experiments "
             "FROM api_keys k JOIN teams t ON t.id = k.team_id "
             "WHERE k.key_hash = $1 AND k.revoked_at IS NULL",
             key_hash,
@@ -88,6 +104,7 @@ class TeamStore:
             routes={
                 r["name"]: Route(r["name"], r["policy"], tuple(r["models"])) for r in row["routes"]
             },
+            experiments=tuple(Experiment(**e) for e in row["experiments"]),
         )
 
     def forget(self, team_id: str) -> None:

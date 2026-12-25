@@ -150,8 +150,8 @@ def last_user_text(messages: list[dict]) -> str | None:
     return None
 
 
-def prepare(team: Team, request: dict, has_pii: bool) -> Lookup | None:
-    """None when this request must not be cached."""
+def prepare(team: Team, request: dict, has_pii: bool, variant: str = "") -> Lookup | None:
+    """None when this request must not be cached. Each `variant` has answers of its own."""
     text = last_user_text(request["messages"])
     if not text or not text.strip() or has_pii or request.get("tools"):
         return None
@@ -161,7 +161,7 @@ def prepare(team: Team, request: dict, has_pii: bool) -> Lookup | None:
     context = _hash(
         orjson.dumps(settings, option=orjson.OPT_SORT_KEYS),
         orjson.dumps(request["messages"][:-1], option=orjson.OPT_SORT_KEYS),
-        orjson.dumps([team.policy, team.cache_epoch]),
+        orjson.dumps([team.policy, team.cache_epoch, variant]),
     )
     exact = _hash(context.encode(), text.encode())
     return Lookup(text, context, f"cache:{team.id}:{team.cache_epoch}:{exact}")

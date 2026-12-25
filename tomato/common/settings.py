@@ -59,6 +59,9 @@ class Settings:
     gateway_url: str = field(default_factory=lambda: _env("GATEWAY_URL", "http://localhost:8000"))
     control_url: str = field(default_factory=lambda: _env("CONTROL_URL", "http://localhost:8001"))
 
+    # Shadow calls in flight per gateway process. Low, because they compete with real requests for
+    # the provider, above all for a local Ollama.
+    shadow_concurrency: int = field(default_factory=lambda: int(_env("SHADOW_CONCURRENCY", "2")))
     eval_concurrency: int = field(default_factory=lambda: int(_env("EVAL_CONCURRENCY", "1")))
 
 
