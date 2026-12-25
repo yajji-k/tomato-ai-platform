@@ -91,6 +91,9 @@ def find_problem(reply: str, messages: list[dict], outcome: dict) -> str | None:
     if text.startswith(("{", "[", "```", "<tool_call")) or _names_a_tool(text):
         return "Do not write tool calls or JSON as text. Call the tool, or answer in plain words."
 
+    if _INTERNAL.search(text):
+        return "Do not show the customer internal names such as reasons or line numbers."
+
     known = _known_amounts(messages, outcome["refunds"])
     for match in _AMOUNT.finditer(text):
         amount = _value(match[1] or match[2])
@@ -131,6 +134,9 @@ def find_problem(reply: str, messages: list[dict], outcome: dict) -> str | None:
         if _HANDED_OVER.search(sentence) and not outcome["escalations"]:
             return "This has not been passed to a person. Call escalate_to_human first, or say so."
     return None
+
+
+_INTERNAL = re.compile(r"\b[a-z]+_[a-z_]+\b|\bline numbers?\b", re.I)
 
 
 def looks_english(reply: str) -> bool:

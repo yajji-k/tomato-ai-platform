@@ -143,7 +143,7 @@ class Agent:
             now=datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M %p"),
         )
         correction: list[dict] = []  # sent to the model but not kept
-        corrected = False
+        corrected = retried = False
         for _ in range(MAX_MODEL_CALLS):
             answer = await self._gateway.chat(
                 [*system, *_recent(history), *correction],
@@ -156,7 +156,7 @@ class Agent:
             calls = (answer.message.get("tool_calls") or [])[:MAX_TOOL_CALLS]
             content = answer.message.get("content") or ""
             if calls:
-                correction = []
+                correction, corrected = [], False
                 for call in calls:
                     call["id"] = call.get("id") or f"call_{uuid.uuid4().hex[:12]}"
                 # Calls go back as received: some providers attach fields they need returned.
@@ -172,8 +172,13 @@ class Agent:
                         }
                     )
                 continue
-            outcome = await shop.outcomes(self.pool, session["id"])
-            problem = find_problem(content, [*system, *history], outcome)
+            retry = results[-1].get("retry") if results and not retried else None
+            if retry:  # small models tend to pass this question on to the customer
+                retried = True
+                problem = f"Your last tool call needs a correction before you answer. {retry}"
+            else:
+                outcome = await shop.outcomes(self.pool, session["id"])
+                problem = find_problem(content, [*system, *history], outcome)
             if problem is None:
                 # The checks can't read every language, so say what happened in our own words too.
                 facts = "" if looks_english(content) else _plain_reply(results)

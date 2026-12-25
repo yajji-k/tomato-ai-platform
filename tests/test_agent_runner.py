@@ -214,6 +214,7 @@ async def test_http_api(agent, stub):
         ("Abhi koi refund nahi kiya gaya hai.", True),
         ("रिफंड नहीं किया जा सकता।", True),
         ("Kya aap refund chahte hain?", True),
+        ("Kripya missing_item ka reason dijiye.", False),
         ("If it is an hour late, you will get a full refund.", True),
         ("You could get ₹1000 back. Shall I refund it?", True),
         ("Your food is on its way.", True),
@@ -264,3 +265,26 @@ async def test_other_languages_also_get_the_result_in_fixed_words(agent, stub, n
     stub.script = [call("issue_refund", **claim), say("A person will look at this for you.")]
     reply, _ = await turn(agent, session_id, "x")
     assert reply == "A person will look at this for you."
+
+
+async def test_a_tool_that_asks_for_a_retry_gets_one(agent, stub, pool, new_chat):
+    session_id, _, orders = await new_chat("dev")
+    order_id = orders[0]["order_id"]
+    stub.script = [
+        call("issue_refund", order_id=order_id, reason="late"),
+        say("The order has not been delivered yet. Please wait."),
+        call("issue_refund", order_id=order_id, reason="not_delivered"),
+        say("₹435 has been refunded to your Tomato wallet."),
+    ]
+    reply, _ = await turn(agent, session_id, "Khana nahi aaya, paise wapas chahiye")
+    assert reply == "₹435 has been refunded to your Tomato wallet."
+    assert "call again with not_delivered" in stub.requests[2][1]["messages"][-1]["content"]
+
+    session_id, _, orders = await new_chat("dev")
+    waiting = "It has not arrived yet. Do you want to cancel it?"
+    stub.script = [
+        call("issue_refund", order_id=orders[0]["order_id"], reason="late"),
+        say(waiting),
+        say(waiting),
+    ]
+    assert (await turn(agent, session_id, "It is late"))[0] == waiting

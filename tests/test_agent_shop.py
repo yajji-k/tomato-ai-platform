@@ -80,7 +80,7 @@ async def test_a_missing_order_marked_delivered_is_questioned_first(pool, new_ch
     session, customer, orders = await new_chat("asha")
     claim = {"order_id": orders[0]["order_id"], "reason": "not_delivered"}
     result = await run_tool(pool, customer, session, "issue_refund", json.dumps(claim))
-    assert "missing_item" in result["next"]
+    assert "missing_item" in result["retry"]
     assert (await shop.outcomes(pool, session))["escalations"] == []
     claim["whole_order_missing"] = True
     result = await run_tool(pool, customer, session, "issue_refund", json.dumps(claim))

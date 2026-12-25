@@ -142,7 +142,7 @@ async def run_tool(
                         "order_id": parsed.order_id,
                         "issued": False,
                         "error": "Our records say this order was delivered.",
-                        "next": "If only some items did not come, call again with missing_item and "
+                        "retry": "If only some items did not come, call again with missing_item and "
                         "their lines. If the customer says the whole order never came, call again "
                         "with whole_order_missing true.",
                     }
@@ -151,8 +151,13 @@ async def run_tool(
             else:
                 result = await shop.issue_refund(pool, customer, session_id, parsed.order_id, claim)
             if result["code"] == "order_not_found":  # often an id the model made up
-                result["next"] = "Try again with the right order_id from this customer's orders."
+                result["retry"] = "Call again with the right order_id from this customer's orders."
                 result["orders"] = await shop.list_orders(pool, customer)
+            elif result["code"] == "not_delivered_yet" and parsed.reason == "late":
+                result["retry"] = (
+                    "The order has not arrived at all. If the customer wants their money back, "
+                    "call again with not_delivered."
+                )
             return result
         if name == "escalate_to_human":
             parsed = EscalateArgs.model_validate(args)
