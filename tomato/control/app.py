@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
     app.state.pool = await create_pool()
     app.state.redis = create_redis()
     app.state.registry = Registry.load(get_settings())
-    async with aiohttp.ClientSession(trust_env=True) as session:
+    async with aiohttp.ClientSession() as session:
         await app.state.registry.discover(session)
         refresh = asyncio.create_task(app.state.registry.discover_forever(session))
         async with mcp.serving(app):

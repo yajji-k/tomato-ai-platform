@@ -50,6 +50,15 @@ redis.call('PEXPIRE', rpm_key, tonumber(ARGV[8]))
 return {'ok', used + 1, 0}
 """
 
+# Swaps the reservation for what the request really used.
+_SETTLE = """
+redis.call('ZREM', KEYS[2], ARGV[1])
+redis.call('HINCRBY', KEYS[1], 'cost', ARGV[2])
+redis.call('HINCRBY', KEYS[1], 'tokens', ARGV[3])
+redis.call('HINCRBY', KEYS[1], 'requests', 1)
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+"""
+
 
 @dataclass
 class Admission:
@@ -86,6 +95,7 @@ class Limiter:
     def __init__(self, redis: aioredis.Redis, pool: asyncpg.Pool):
         self.redis, self.pool = redis, pool
         self._admit = redis.register_script(_ADMIT)
+        self._settle = redis.register_script(_SETTLE)
 
     async def admit(
         self,
@@ -119,14 +129,10 @@ class Limiter:
         return Admission(outcome, used, wait, f"{request_id}:{est_cost}:{est_tokens}", bkey, rkey)
 
     async def settle(self, a: Admission, cost: int, tokens: int) -> None:
-        """Swaps the reservation for what the request really used."""
-        async with self.redis.pipeline(transaction=True) as p:
-            p.zrem(a.resv_key, a.reservation)
-            p.hincrby(a.budget_key, "cost", cost)
-            p.hincrby(a.budget_key, "tokens", tokens)
-            p.hincrby(a.budget_key, "requests", 1)
-            p.expire(a.budget_key, COUNTER_TTL_S)
-            await p.execute()
+        await self._settle(
+            keys=[a.budget_key, a.resv_key],
+            args=[a.reservation, cost, tokens, COUNTER_TTL_S],
+        )
 
 
 async def read_usage(

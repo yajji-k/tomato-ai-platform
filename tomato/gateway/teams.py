@@ -14,6 +14,7 @@ log = logging.getLogger("tomato.gateway")
 
 CONFIG_CHANNEL = "tomato:config"
 MAX_AGE_S = 10  # upper bound on stale settings if a change notice is lost
+RENEW_AGE_S = 5  # from here on a key in use is read again in the background
 
 
 @dataclass(frozen=True)
@@ -57,19 +58,40 @@ class Team:
 class TeamStore:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
-        self._by_hash: dict[str, tuple[float, Team]] = {}
+        self._by_hash: dict[str, tuple[float, Team]] = {}  # when it was read, and what
+        self._loading: dict[str, asyncio.Task] = {}
 
     async def by_key(self, key: str) -> Team | None:
         key_hash = hash_key(key)
-        cached = self._by_hash.get(key_hash)
-        if cached and cached[0] > time.monotonic():
-            return cached[1]
-        team = await self._load(key_hash)
-        if team:
-            self._by_hash[key_hash] = (time.monotonic() + MAX_AGE_S, team)
-        else:
-            self._by_hash.pop(key_hash, None)
-        return team
+        read_at, team = self._by_hash.get(key_hash, (0.0, None))
+        age = time.monotonic() - read_at
+        if team and age < MAX_AGE_S:
+            if age > RENEW_AGE_S:
+                self._read(key_hash)
+            return team
+        # Shielded, because one caller leaving must not fail the others.
+        return await asyncio.shield(self._read(key_hash))
+
+    def _read(self, key_hash: str) -> asyncio.Task:
+        """Requests that need the same key at the same time share one query."""
+        if task := self._loading.get(key_hash):
+            return task
+        started = time.monotonic()
+
+        def keep(task: asyncio.Task) -> None:
+            if self._loading.get(key_hash) is not task:
+                return  # the settings changed meanwhile, so this may be the old version
+            del self._loading[key_hash]
+            if task.cancelled() or task.exception():
+                return
+            if team := task.result():
+                self._by_hash[key_hash] = (started, team)
+            else:
+                self._by_hash.pop(key_hash, None)
+
+        task = self._loading[key_hash] = asyncio.create_task(self._load(key_hash))
+        task.add_done_callback(keep)
+        return task
 
     async def _load(self, key_hash: str) -> Team | None:
         row = await self.pool.fetchrow(
@@ -110,6 +132,7 @@ class TeamStore:
     def forget(self, team_id: str) -> None:
         for key_hash in [h for h, (_, t) in self._by_hash.items() if t.id == team_id]:
             del self._by_hash[key_hash]
+        self._loading.clear()  # what they are reading may be out of date already
 
     async def listen(self, redis: aioredis.Redis) -> None:
         """Drops a team's cached settings as soon as the control plane changes them."""
@@ -118,6 +141,7 @@ class TeamStore:
                 async with redis.pubsub() as channel:
                     await channel.subscribe(CONFIG_CHANNEL)
                     self._by_hash.clear()  # changes may have been missed while disconnected
+                    self._loading.clear()
                     async for message in channel.listen():
                         if message["type"] == "message":
                             self.forget(message["data"])

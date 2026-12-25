@@ -70,9 +70,7 @@ async def lifespan(app: Starlette):
         log.warning("no embedding model in %s: the cache matches exactly", settings.embedding_dir)
 
     connector = aiohttp.TCPConnector(limit=0, keepalive_timeout=60)
-    async with aiohttp.ClientSession(
-        connector=connector, trust_env=True, read_bufsize=1024 * 1024
-    ) as session:
+    async with aiohttp.ClientSession(connector=connector, read_bufsize=1024 * 1024) as session:
         await registry.discover(session)
         teams = TeamStore(pool)
         router = Router(registry, redis)

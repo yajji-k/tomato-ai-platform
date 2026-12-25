@@ -15,22 +15,29 @@ import asyncio
 import hashlib
 import logging
 import re
-from collections.abc import Mapping
+import time
+from collections import OrderedDict
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import asyncpg
+import numpy as np
 import orjson
 import redis.asyncio as aioredis
 
 from tomato.common.settings import get_settings
 
-from .embeddings import Embedder, to_pgvector
+from .embeddings import DIMENSIONS, Embedder, to_pgvector
 from .teams import Team
 
 log = logging.getLogger("tomato.gateway")
 
 # Only this many recent entries per context are compared, which bounds the cost of a lookup.
 MAX_COMPARED = 1000
+# Contexts whose entries are kept in memory. One takes 1.5 MB when it is full.
+MAX_CONTEXTS = 32
 
 # Fields that don't change what the answer says.
 _IGNORED = {"messages", "stream", "stream_options", "user", "metadata", "store", "n"}
@@ -138,6 +145,10 @@ def _hash(*parts: bytes) -> str:
     return h.hexdigest()
 
 
+def _exact_key(team: Team, context: str, text: str) -> str:
+    return f"cache:{team.id}:{team.cache_epoch}:{_hash(context.encode(), text.encode())}"
+
+
 def last_user_text(messages: list[dict]) -> str | None:
     last = messages[-1]
     if last.get("role") != "user":
@@ -163,8 +174,7 @@ def prepare(team: Team, request: dict, has_pii: bool, variant: str = "") -> Look
         orjson.dumps(request["messages"][:-1], option=orjson.OPT_SORT_KEYS),
         orjson.dumps([team.policy, team.cache_epoch, variant]),
     )
-    exact = _hash(context.encode(), text.encode())
-    return Lookup(text, context, f"cache:{team.id}:{team.cache_epoch}:{exact}")
+    return Lookup(text, context, _exact_key(team, context, text))
 
 
 def _mostly_english(text: str) -> bool:
@@ -178,16 +188,72 @@ def _ignore_result(task: asyncio.Task) -> None:
         task.exception()  # read, so that asyncio doesn't report it as lost
 
 
+class Recent:
+    """The newest entries of one context, in memory. Comparing with 1,000 of them takes well under
+    a millisecond here, and about 5 ms of Postgres CPU per lookup there."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.version: str | None = None
+        self._read_at = 0.0
+        self._entries: list[tuple] = []  # (id, query, expiry, created), oldest first
+        self._vectors = np.empty((0, DIMENSIONS), dtype=np.float32)
+        self._newest = datetime.min.replace(tzinfo=UTC)
+
+    def covers(self, version: str, asked_at: float) -> bool:
+        """Whether it holds everything stored up to a version that was seen at `asked_at`."""
+        return self.version == version or self._read_at > asked_at
+
+    async def refresh(self, pool: asyncpg.Pool, team_id: str, context: str, version: str) -> None:
+        started = time.monotonic()
+        # Rows can be committed a little out of order, so look back further than the newest one.
+        since = self._newest - timedelta(seconds=30) if self._entries else self._newest
+        known = [entry[0] for entry in self._entries if entry[3] > since]
+        rows = await pool.fetch(
+            "SELECT id, query, vector_send(embedding) AS embedding, expires_at, created_at "
+            "FROM semantic_cache WHERE team_id = $1 AND context_key = $2 AND created_at > $3 "
+            "AND expires_at > now() AND id <> ALL($5::uuid[]) ORDER BY created_at DESC LIMIT $4",
+            team_id, context, since, MAX_COMPARED, known,
+        )  # fmt: skip
+        if new := rows[::-1]:
+            entries = [
+                (r["id"], r["query"], r["expires_at"].timestamp(), r["created_at"]) for r in new
+            ]
+            # pgvector's binary form: a 4-byte header, then big-endian floats.
+            raw = b"".join(r["embedding"][4:] for r in new)
+            vectors = np.frombuffer(raw, dtype=">f4").reshape(len(new), DIMENSIONS)
+            self._entries = (self._entries + entries)[-MAX_COMPARED:]
+            self._vectors = np.concatenate([self._vectors, vectors.astype(np.float32)])[
+                -MAX_COMPARED:
+            ]
+            self._newest = max(self._newest, new[-1]["created_at"])
+        self.version, self._read_at = version, started
+
+    def closest(self, vector: np.ndarray, count: int) -> Iterator[tuple]:
+        """(id, query, similarity) of the entries that are still valid, best first."""
+        scores = self._vectors @ vector
+        now = time.time()
+        for i in np.argsort(-scores):
+            row_id, query, expires, _ = self._entries[i]
+            if expires > now:
+                yield row_id, query, float(scores[i])
+                count -= 1
+                if not count:
+                    return
+
+
 class SemanticCache:
     def __init__(self, redis: aioredis.Redis, pool: asyncpg.Pool, embedder: Embedder | None):
         self.redis, self.pool, self.embedder = redis, pool, embedder
+        self._background: set[asyncio.Task] = set()
+        self._recent: OrderedDict[tuple[str, str], Recent] = OrderedDict()
 
     async def find(self, team: Team, lookup: Lookup) -> bool:
         """Fills in lookup.response on a hit."""
         try:
-            # The embedding needs the CPU, so a burst makes lookups queue. Past the limit a request
-            # goes ahead as a miss. The lookup is left to finish, not cancelled: cancelling a
-            # Postgres query costs more than its answer, and the embedding is needed to store.
+            # Past the limit a request goes ahead as a miss. The lookup is left to finish, not
+            # cancelled: cancelling a Postgres query costs more than its answer, and the embedding
+            # is needed to store.
             search = asyncio.ensure_future(self._find(team, lookup))
             done, _ = await asyncio.wait({search}, timeout=get_settings().cache_wait_ms / 1000)
             if done:
@@ -200,42 +266,78 @@ class SemanticCache:
                 lookup.similarity = round(found["similarity"], 4)
                 lookup.saved_micro_inr = found["cost_micro_inr"]
             hit = found is not None
-            await self.redis.hincrby(f"cachestats:{team.id}", "hit" if hit else "miss", 1)
+            self._count_soon(team, "hit" if hit else "miss")
             return hit
         except (aioredis.RedisError, asyncpg.PostgresError, OSError, TimeoutError) as e:
             log.warning("cache lookup failed: %s", type(e).__name__)
             return False
 
+    def _count_soon(self, team: Team, outcome: str) -> None:
+        async def count() -> None:
+            try:
+                await self.redis.hincrby(f"cachestats:{team.id}", outcome, 1)
+            except (aioredis.RedisError, OSError) as e:
+                log.warning("cache %s not counted: %s", outcome, type(e).__name__)
+
+        task = asyncio.create_task(count())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
     @staticmethod
     def _context(team: Team, lookup: Lookup) -> str:
-        """Set while Postgres holds at least one answer for this context."""
+        """Counts the answers stored for this context. Missing when there is nothing to compare."""
         return f"cachectx:{team.id}:{lookup.context_key}"
 
     async def _find(self, team: Team, lookup: Lookup) -> Mapping | None:
-        raw, comparable = await self.redis.mget(lookup.exact_key, self._context(team, lookup))
+        raw, version = await self.redis.mget(lookup.exact_key, self._context(team, lookup))
         if raw:
             return {**orjson.loads(raw), "similarity": 1.0}
-        if not comparable:
+        if not version:
             return None  # nothing stored for this context yet, so there is no need to embed
         if not self.embedder or not _mostly_english(lookup.query):
+            return None
+        # The embedding needs the CPU, so a burst makes lookups queue. One that can't finish in time
+        # is a miss either way, and a miss now is better than a miss after the full wait. Half the
+        # wait is left for the embedding itself and the other steps.
+        if self.embedder.queue_ms() > get_settings().cache_wait_ms / 2:
             return None
         lookup.embedding = asyncio.ensure_future(self.embedder.embed(lookup.query))
         vector = await lookup.embedding
         if vector is None:
             return None
-        rows = await self.pool.fetch(
-            "SELECT query, response, cost_micro_inr, 1 - (embedding <=> $3::vector) AS similarity "
-            "FROM (SELECT * FROM semantic_cache WHERE team_id = $1 AND context_key = $2 "
-            "ORDER BY created_at DESC LIMIT $4) recent WHERE expires_at > now() "
-            "ORDER BY embedding <=> $3::vector LIMIT 5",
-            team.id, lookup.context_key, to_pgvector(vector), MAX_COMPARED,
-        )  # fmt: skip
-        for row in rows:
-            if row["similarity"] < team.cache_threshold:
+        recent = await self._recent_for(team, lookup, version)
+        for row_id, query, similarity in recent.closest(vector, 5):
+            if similarity < team.cache_threshold:
                 break
-            if safe_match(lookup.query, row["query"]):
-                return row
+            if safe_match(lookup.query, query):
+                if stored := await self._answer_to(team, lookup, row_id, query):
+                    return {**stored, "similarity": similarity}
         return None
+
+    async def _answer_to(
+        self, team: Team, lookup: Lookup, row_id: UUID, query: str
+    ) -> Mapping | None:
+        """Every entry also has an exact-match copy in Redis. Postgres is asked if that is gone."""
+        if raw := await self.redis.get(_exact_key(team, lookup.context_key, query)):
+            return orjson.loads(raw)
+        return await self.pool.fetchrow(
+            "SELECT response, cost_micro_inr FROM semantic_cache "
+            "WHERE id = $1 AND expires_at > now()",
+            row_id,
+        )
+
+    async def _recent_for(self, team: Team, lookup: Lookup, version: str) -> Recent:
+        """This context's entries, read again only when a gateway has stored another one."""
+        key = (team.id, lookup.context_key)
+        recent = self._recent.setdefault(key, Recent())
+        self._recent.move_to_end(key)
+        if len(self._recent) > MAX_CONTEXTS:
+            self._recent.popitem(last=False)
+        asked_at = time.monotonic()
+        async with recent.lock:
+            if not recent.covers(version, asked_at):
+                await recent.refresh(self.pool, team.id, lookup.context_key, version)
+        return recent
 
     async def store(self, team: Team, lookup: Lookup, response: dict, cost_micro_inr: int) -> None:
         try:
@@ -255,7 +357,10 @@ class SemanticCache:
                     team.id, lookup.context_key, lookup.query, to_pgvector(vector), response,
                     cost_micro_inr, team.cache_ttl_s,
                 )  # fmt: skip
-                await self.redis.set(self._context(team, lookup), 1, ex=team.cache_ttl_s)
+                # Counted after the insert, so whoever sees the new count can read the new row.
+                key = self._context(team, lookup)
+                await self.redis.incr(key)
+                await self.redis.expire(key, team.cache_ttl_s)
         except (aioredis.RedisError, asyncpg.PostgresError, OSError, TimeoutError) as e:
             log.warning("cache store failed: %s", type(e).__name__)
 

@@ -6,9 +6,12 @@ import math
 import os
 import re
 from dataclasses import dataclass, field, replace
+from functools import cache
 
 import aiohttp
 import yaml
+from aiohttp.helpers import get_env_proxy_for_url
+from yarl import URL
 
 from .settings import Settings
 
@@ -48,6 +51,17 @@ class Provider:
     discover: str | None = None
     model_defaults: dict = field(default_factory=dict)
     models: dict[str, Model] = field(default_factory=dict)
+
+
+@cache
+def proxy_for(base_url: str) -> dict:
+    """Request arguments for the proxy that the environment sets for a provider, if any. This is
+    looked up once. aiohttp's trust_env does it on every request, and reads ~/.netrc each time."""
+    try:
+        proxy, auth = get_env_proxy_for_url(URL(base_url))
+    except LookupError:
+        return {}
+    return {"proxy": proxy, "proxy_auth": auth}
 
 
 def _expand(value: str) -> str:
@@ -132,8 +146,12 @@ class Registry:
 async def _discover_ollama(session: aiohttp.ClientSession, provider: Provider) -> dict[str, Model]:
     root = provider.base_url.removesuffix("/v1")
     headers = {"Authorization": f"Bearer {provider.api_key}"} if provider.api_key else {}
-    timeout = aiohttp.ClientTimeout(total=5)
-    async with session.get(f"{root}/api/tags", headers=headers, timeout=timeout) as r:
+    options = {
+        "headers": headers,
+        "timeout": aiohttp.ClientTimeout(total=5),
+        **proxy_for(provider.base_url),
+    }
+    async with session.get(f"{root}/api/tags", **options) as r:
         r.raise_for_status()
         listed = (await r.json())["models"]
     models = {}
@@ -142,9 +160,7 @@ async def _discover_ollama(session: aiohttp.ClientSession, provider: Provider) -
         if known := provider.models.get(name):
             models[name] = known
             continue
-        async with session.post(
-            f"{root}/api/show", json={"model": name}, headers=headers, timeout=timeout
-        ) as r:
+        async with session.post(f"{root}/api/show", json={"model": name}, **options) as r:
             r.raise_for_status()
             can = (await r.json()).get("capabilities") or ["completion", "tools"]
         if "completion" not in can:

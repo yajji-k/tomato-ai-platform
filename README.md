@@ -101,7 +101,7 @@ Evals, chaos tests and requests that the candidate can't take (too long, tools, 
 1. **Key lookup** from memory (Postgres on a miss, refreshed at once when settings change).
 2. **Limits:** one Redis script checks the key's requests per minute and the team's budget, and reserves the estimated cost, so parallel requests can't overspend together. The real cost replaces the reservation before the last byte is sent.
 3. **Guardrails:** personal data becomes placeholders such as `[PHONE_1]`. Then blocked topics are checked, by exact phrase first and by a model second.
-4. **Semantic cache.** A request waits for it 20 ms at most.
+4. **Semantic cache.** A request waits for it 20 ms at most, and not at all if too many others are ahead of it.
 5. **Routing:** models are ranked by the policy, and tried in turn until one answers.
 6. **JSON schema** answers are checked, and repaired once.
 7. **Trace:** queued in memory after the answer is settled, then Redis, then Postgres. If Redis is down, traces wait and requests go on.
@@ -111,6 +111,31 @@ Evals, chaos tests and requests that the candidate can't take (too long, tools, 
 **Fallback in streams.** The gateway switches providers freely until the first real output arrives. After that it can't without garbling the answer, so it sends an error event.
 
 **How the cache avoids wrong answers.** The team, earlier messages, system prompt, model or policy and settings must match exactly. Only the last user message may differ, and only if its embedding is close enough and it agrees on numbers, names, negation, opposites and word order. "Convert USD to INR" and "Convert INR to USD" score 0.97, and are still kept apart. Requests with tools, personal data or words like "today" are never cached.
+
+## Load test
+
+The gateway adds **41 to 44 ms at p95** when 50 streams start at the same instant, each with a cache lookup that misses. That is under the 50 ms target. With the same 50 streams spread over time it adds about 14 ms.
+
+| 50 streams | p50 ms | p95 ms | p99 ms | p95 before tuning |
+|---|---|---|---|---|
+| Start together, cache lookup misses | 15 | **44** | 46 | 71 to 79 |
+| Start together, cache bypassed | 12 | 17 | 19 | 46 to 54 |
+| Start together, exact cache hit | 17 | 26 | 29 | 40 to 58 |
+| Spread out, cache lookup misses | 10 | 14 | 20 | 17 to 18 |
+| Spread out, cache bypassed | 3 | 4 | 5 | 5 to 6 |
+| Spread out, reworded cache hit | 7 | 8 | 10 | 14 |
+
+- **What is measured:** the time to the first token at the client, minus the time the provider took to send it. Provider time is exact, because the fake provider stamps each token and shares the machine's clock. Network and queueing on both sides count as overhead. Later tokens arrive about 1 ms (p95) after the provider sent them.
+- **Load:** 400 requests per row for bursts (8 rounds of 50) and about 460 to 500 for spread-out traffic (10 s). The table shows the worse of two runs, taken on 2026-12-25.
+- **Machine:** one 4-core cloud container (Intel Xeon, 2.1 GHz) running everything: 2 gateway processes as in `compose.yaml`, Postgres, Redis, the control plane, the trace worker, the fake provider and the load generator. The cached answers per team are in the hundreds to low thousands.
+- **One gateway process is not enough for this burst.** In a single run it added 49 ms with cache lookups and 68 ms with the cache bypassed. `tomato.allinone` runs one process.
+- **A burst finds few reworded questions in the cache.** Each needs an embedding, about 1.5 ms of CPU, and 50 at once don't fit in the 20 ms a request may wait. At most 11 of 400 were found, and the rest went to a model. Spread out, all 500 were. Exact repeats are always found. `CACHE_WAIT_MS` trades one for the other.
+
+Run it yourself, against a database with pgvector:
+
+```sh
+DATABASE_URL=... REDIS_URL=... uv run python scripts/load_test.py
+```
 
 ## Known limits
 
