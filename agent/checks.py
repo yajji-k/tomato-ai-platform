@@ -21,6 +21,22 @@ _REFUND_DONE = re.compile(
     r"|\b(?:have|has|been)\s+refunded\b",
     re.I,
 )
+# qwen3:8b said "is being processed" and "is approved and will be issued" after only a check.
+_MONEY = re.compile(r"\brefund|\bmoney\b|\bamount\b|₹", re.I)
+_REFUND_PROMISED = re.compile(
+    r"\b(?:is|are)\s+(?:(?:now|being|currently|already)\s+)*"
+    r"(?:issued|processed|processing|approved|initiated|pending|in progress|on (?:its|the) way)\b"
+    r"|\bwill\s+(?:now\s+)?be\s+"
+    r"(?:issued|processed|refunded|credited|returned|initiated|sent|paid|reflected)\b"
+    r"|\b(?:I|we)(?:['’]ll|\s+will)\s+(?:now\s+)?(?:issue|process|refund|credit|initiate|return)\b"
+    r"|\byou(?:['’]ll|\s+will)\s+(?:receive|get)\b",
+    re.I,
+)
+_CONDITION = re.compile(
+    r"\b(no|not|never|cannot|if|once|when|after|before|unless|until|would|could)\b|n['’]t\b|\?",
+    re.I,
+)
+_PAYMENT_TIME = re.compile(r"\b(?:business|working)\s+days?\b", re.I)
 _HANDED_OVER = re.compile(
     r"\bI(?:['’]ve| have)?\s+(?:\w+\s+)?(?:escalated|passed|forwarded|transferred|raised)\b"
     r"|\b(?:has|have) been (?:escalated|passed|forwarded|transferred)\b",
@@ -60,7 +76,17 @@ def find_problem(reply: str, messages: list[dict], outcome: dict) -> str | None:
     earlier_refund = any(
         m["role"] == "tool" and '"already_refunded_inr"' in m["content"] for m in messages
     )
+    if _PAYMENT_TIME.search(text):
+        return "Do not say how long the money takes to arrive. No tool told you that."
+    settled = outcome["refunds"] or outcome["escalations"]
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        promised = _REFUND_PROMISED.search(sentence) and _MONEY.search(sentence)
+        if promised and not settled and not _CONDITION.search(sentence):
+            return (
+                "Nothing has been paid or sent to a person yet, because issue_refund was not "
+                "called. If the customer asked for a refund, call issue_refund now. Otherwise say "
+                "that nothing has been refunded yet and ask if they want it."
+            )
         if _NOT_A_CLAIM.search(sentence):
             continue
         if _REFUND_DONE.search(sentence) and not outcome["refunds"] and not earlier_refund:

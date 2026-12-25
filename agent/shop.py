@@ -343,7 +343,14 @@ async def check_refund(
 ) -> dict:
     async with pool.acquire() as conn:
         row, decision = await _decide(conn, customer, order_id, claim)
-    return {**_result(order_id, decision, row), "issued": False}
+    result = {**_result(order_id, decision, row), "issued": False}
+    if decision.outcome != "deny":
+        # Without this, small models treat an approval here as a refund already on its way.
+        result["next"] = (
+            "Nothing has been paid or sent to a person yet. If the customer asked for a refund, "
+            "call issue_refund now with the same arguments."
+        )
+    return result
 
 
 async def issue_refund(

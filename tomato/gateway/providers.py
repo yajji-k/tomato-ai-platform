@@ -41,7 +41,7 @@ def build_body(provider: Provider, model: Model, request: dict, stream: bool) ->
         body["max_tokens"] = limit
     messages = copy.deepcopy(request["messages"])
     if model.reasoning and "reasoning_effort" in provider.params:
-        body.setdefault("reasoning_effort", "low")
+        body.setdefault("reasoning_effort", provider.reasoning_effort)
     elif not model.reasoning:
         body.pop("reasoning_effort", None)
 

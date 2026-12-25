@@ -155,3 +155,13 @@ def test_the_proxy_comes_from_the_environment(monkeypatch):
         assert proxy_for("http://outside.test/v1") == {}
     finally:
         proxy_for.cache_clear()
+
+
+def test_reasoning_effort_default_comes_from_the_provider():
+    p = Provider("p", "", None, frozenset({"reasoning_effort"}), reasoning_effort="none")
+    thinker, plain = Model("p", "a", reasoning=True), Model("p", "b")
+    ask = {"messages": ASK}
+    assert build_body(p, thinker, ask, False)["reasoning_effort"] == "none"
+    asked = {**ask, "reasoning_effort": "high"}
+    assert build_body(p, thinker, asked, False)["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in build_body(p, plain, asked, False)

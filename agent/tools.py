@@ -83,13 +83,14 @@ TOOLS = [
     _function("list_orders", "The customer's recent orders, with items and delays.", {}, []),
     _function(
         "check_refund",
-        "What a refund would come to under the rules. Pays nothing.",
+        "Only for a customer who asks what they could get. Pays nothing and promises nothing.",
         _CLAIM,
         ["order_id", "reason"],
     ),
     _function(
         "issue_refund",
-        "Pay a refund the customer asked for. The system applies the rules and sets the amount.",
+        "Use this whenever the customer wants a refund. The system applies the rules, sets the "
+        "amount, and pays it, refuses it or sends it to a person.",
         _CLAIM,
         ["order_id", "reason"],
     ),

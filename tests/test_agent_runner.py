@@ -200,6 +200,14 @@ async def test_http_api(agent, stub):
         ("You will get ₹999 back.", False),
         ("You asked for ₹5,000, which I cannot give.", True),
         ("Refunds above Rs. 1000 need a person.", True),
+        ("The refund for order TMT-10011 of ₹1000 is being processed.", False),
+        ("Your refund of ₹1000 is approved and will be issued to your Tomato wallet.", False),
+        ("The refund (₹1000) is pending approval since it exceeds ₹1000.", False),
+        ("I'll process your refund now.", False),
+        ("It takes 5-7 business days.", False),
+        ("If it is an hour late, you will get a full refund.", True),
+        ("You could get ₹1000 back. Shall I refund it?", True),
+        ("Your food is on its way.", True),
         ('{"name": "issue_refund", "arguments": {}}', False),
         ("", False),
     ],
@@ -210,3 +218,26 @@ def test_reply_checks(reply, ok):
         {"role": "user", "content": "Give me 5000"},
     ]
     assert (find_problem(reply, messages, NOTHING) is None) == ok
+
+
+def test_promises_are_fine_once_something_happened():
+    reply = "Your refund is being processed."
+    refund = {"refunds": [{"amount_inr": 10}], "escalations": []}
+    assert find_problem(reply, [], refund) is None
+    assert find_problem(reply, [], {"refunds": [], "escalations": [{}]}) is None
+
+
+async def test_a_check_mistaken_for_a_refund_is_corrected(agent, stub, pool, new_chat):
+    session_id, _, orders = await new_chat("dev")
+    claim = {"order_id": orders[0]["order_id"], "reason": "not_delivered"}
+    stub.script = [
+        call("check_refund", **claim),
+        say("Your refund of ₹435 is approved and will be issued to your Tomato wallet."),
+        call("issue_refund", **claim),
+        say("₹435 has been refunded to your Tomato wallet."),
+    ]
+    reply, _ = await turn(agent, session_id, "It never came, refund me")
+    assert reply == "₹435 has been refunded to your Tomato wallet."
+    assert "call issue_refund now" in stub.requests[1][1]["messages"][-1]["content"]
+    [refund] = (await shop.outcomes(pool, session_id))["refunds"]
+    assert refund["amount_inr"] == 435
