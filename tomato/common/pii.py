@@ -2,16 +2,24 @@
 
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import orjson
 
+from . import spoken
+
 # One character maps to one character, so match positions also hold in the original text.
-_DIGITS = str.maketrans("०१२३४५६७८९０１２３４５６７８９", "0123456789" * 2)
+# Dashes and invisible characters pasted into a number count as ordinary separators.
+_FOLD = str.maketrans(
+    "०१२३४५६७८९０１２３４５６７８９＋＠\u2010\u2011\u2012\u2013\u2014\u2212\u200b\u2060\ufeff",
+    "0123456789" * 2 + "+@------   ",
+)
 
 _SEP = r"[\s\-.]?"
-_EMAIL = re.compile(r"[A-Z0-9._%+\-]+@[A-Z0-9\-]+(?:\.[A-Z0-9\-]+)*\.[A-Z]{2,}", re.I)
+_EMAIL = re.compile(
+    r"(?<![A-Z0-9._%+\-])[A-Z0-9._%+\-]+@[A-Z0-9\-]+(?:\.[A-Z0-9\-]+)*\.[A-Z]{2,}", re.I
+)
 _PAN = re.compile(r"(?<![A-Z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Z0-9])", re.I)
 # An Indian mobile number: optional +91 or 0, then ten digits from 6-9, however they are grouped.
 _MOBILE = re.compile(rf"(?<![\d+])(?:\(?(?:\+|00)?91\)?[\s\-.]*|0)?[6-9](?:{_SEP}\d){{9}}(?!\d)")
@@ -20,24 +28,38 @@ _INTERNATIONAL = re.compile(
 )
 _AADHAAR = re.compile(r"(?<!\d)\d{4}([\s\-.]?)\d{4}\1\d{4}(?!\d)")
 
-_DIGIT_WORDS = (
-    "zero|oh|one|two|three|four|five|six|seven|eight|nine|"
-    "शून्य|जीरो|ज़ीरो|एक|दो|तीन|चार|पांच|पाँच|छह|छः|छे|सात|आठ|नौ|"
-    "shunya|ek|do|teen|char|chaar|paanch|panch|chhe|chah|saat|aath|nau"
-)
-# A phone or Aadhaar number spelled out: ten or more digit words in a row.
-_SPOKEN = re.compile(
-    rf"(?<!\w)(?:(?:double |triple )?(?:{_DIGIT_WORDS})[\s,\-]+){{9,}}(?:{_DIGIT_WORDS})(?!\w)",
+_L = spoken.LETTER
+# An address with Hindi letters in it, such as राजेश@उदाहरण.भारत.
+_HINDI_EMAIL = re.compile(rf"(?<![{_L}.%+\-])[{_L}.%+\-]+@[{_L}\-]+(?:\.[{_L}\-]+)+")
+# "rajesh dot k at gmail dot com", राजेश एट जीमेल डॉट कॉम. "At" is an ordinary word, so the ending
+# has to be spelled out too: "order at tomato.com" is not an address.
+_DOT = r"\s+(?:dot|डॉट|डाट)\s+"
+_AT = r"(?:\s*@\s*|\s+(?:at(?:\s+the\s+rate)?|एट(?:\s+(?:द|दी)\s+रेट)?|ऐट(?:\s+(?:द|दी)\s+रेट)?)\s+)"
+_ENDING = r"(?:com|co|in|org|net|gov|edu|कॉम|काम|कोम|को|इन|आईएन|ओआरजी|ऑर्ग|नेट|भारत)"
+_SPOKEN_EMAIL = re.compile(
+    rf"(?<![{_L}.+\-])[{_L}.+\-]+(?:(?:{_DOT}|\s+(?:underscore|अंडरस्कोर)\s+)[{_L}+\-]+){{0,5}}"
+    rf"{_AT}[{_L}.\-]+(?:{_DOT}[{_L}\-]+){{0,3}}?(?:{_DOT}{_ENDING}(?![{_L}])){{1,2}}",
     re.I,
 )
+# Written with gaps, a PAN can look like ordinary words, so it needs its name in front.
+_SPACED_PAN = re.compile(
+    rf"(?:(?<![{_L}])[Pp][Aa][Nn]|पैन)(?![{_L}])[^\n\d]{{0,25}}?"
+    r"(?<![A-Z0-9])(?P<value>(?:[A-Z][\s\-.]*){5}(?:[0-9][\s\-.]*){4}[A-Z])(?![A-Z0-9])"
+)
 
+_AT_SIGN = re.compile("@")
+_SPOKEN_DOT = re.compile("dot|डॉट|डाट", re.I)
+_DIGITS = re.compile(r"\d(?:.{0,8}?\d){3}", re.S)
+# Kind, pattern, and a cheap check that must pass before the pattern is worth trying.
 _PATTERNS = (
-    ("EMAIL", _EMAIL),
-    ("PAN", _PAN),
-    ("PHONE", _MOBILE),
-    ("PHONE", _INTERNATIONAL),
-    ("AADHAAR", _AADHAAR),
-    ("PHONE", _SPOKEN),
+    ("EMAIL", _EMAIL, _AT_SIGN),
+    ("EMAIL", _HINDI_EMAIL, _AT_SIGN),
+    ("EMAIL", _SPOKEN_EMAIL, _SPOKEN_DOT),
+    ("PAN", _PAN, _DIGITS),
+    ("PAN", _SPACED_PAN, _DIGITS),
+    ("PHONE", _MOBILE, _DIGITS),
+    ("PHONE", _INTERNATIONAL, _DIGITS),
+    ("AADHAAR", _AADHAAR, _DIGITS),
 )
 
 
@@ -70,17 +92,29 @@ class Redactor:
     def text(self, s: str) -> str:
         if len(s) < 6:
             return s
-        for kind, pattern in _PATTERNS:
-            plain = s.translate(_DIGITS)
-            out, last = [], 0
-            for m in pattern.finditer(plain):
-                if pattern is _MOBILE and not _looks_like_mobile(m[0]):
-                    continue
-                out += [s[last : m.start()], self._placeholder(kind, m[0])]
-                last = m.end()
-            if last:
-                s = "".join(out) + s[last:]
-        return s
+        plain = s.translate(_FOLD)
+        for kind, pattern, hint in _PATTERNS:
+            if not hint.search(plain):
+                continue
+            part = pattern.groupindex.get("value", 0)
+            clean = self._replace(
+                s,
+                (
+                    (*m.span(part), kind, m[part])
+                    for m in pattern.finditer(plain)
+                    if pattern is not _MOBILE or _looks_like_mobile(m[0])
+                ),
+            )
+            if clean is not s:
+                s, plain = clean, clean.translate(_FOLD)
+        return self._replace(s, spoken.find(plain))
+
+    def _replace(self, s: str, found: Iterable[tuple[int, int, str, str]]) -> str:
+        out, last = [], 0
+        for start, end, kind, raw in found:
+            out += [s[last:start], self._placeholder(kind, raw)]
+            last = end
+        return "".join(out) + s[last:] if out else s
 
     def value(self, v: Any) -> Any:
         """Redacts inside parsed JSON. A bare number that is PII becomes a string."""

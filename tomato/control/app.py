@@ -11,7 +11,7 @@ from tomato.common.redis import create_redis
 from tomato.common.registry import Registry
 from tomato.common.settings import get_settings
 
-from . import eval_hooks, evals, experiments, metrics, operations, prompts, teams, ui
+from . import eval_hooks, evals, experiments, mcp, metrics, operations, prompts, teams, ui
 
 
 @asynccontextmanager
@@ -22,7 +22,8 @@ async def lifespan(app: FastAPI):
     async with aiohttp.ClientSession(trust_env=True) as session:
         await app.state.registry.discover(session)
         refresh = asyncio.create_task(app.state.registry.discover_forever(session))
-        yield
+        async with mcp.serving(app):
+            yield
         refresh.cancel()
     await app.state.redis.aclose()
     await app.state.pool.close()
@@ -34,6 +35,7 @@ app.include_router(teams.router)
 app.include_router(operations.router)
 for extra in (prompts, evals, experiments, metrics, ui):
     app.include_router(extra.router)
+app.router.routes.append(mcp.route)
 
 
 @app.get("/healthz")

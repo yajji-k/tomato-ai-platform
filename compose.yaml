@@ -10,6 +10,7 @@ x-app: &app
     DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
     REDIS_URL: redis://redis:6379/0
     ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+    MCP_TOKEN: ${MCP_TOKEN:-}
     EVAL_HOOKS_ENABLED: ${EVAL_HOOKS_ENABLED:-false}
     PROVIDERS_FILE: ${PROVIDERS_FILE:-config/providers.yaml}
     # Ollama on this computer. Set it to another address, or change it in .env.

@@ -8,3 +8,6 @@ models/
 .dev/
 dist/
 *.egg-info/
+
+# Redis snapshot, written when redis-server is started here
+dump.rdb

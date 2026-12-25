@@ -9,6 +9,7 @@ dependencies = [
   "fastapi>=0.115",
   "jsonschema>=4.23",
   "jsonschema-specifications>=2024.10",
+  "mcp>=2.4,<3",
   "numpy>=2.0",
   "onnxruntime>=1.20",
   "orjson>=3.10",

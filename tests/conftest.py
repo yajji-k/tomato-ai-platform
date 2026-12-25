@@ -25,6 +25,7 @@ ENV = {
     "DATABASE_URL": DB,
     "REDIS_URL": REDIS,
     "ADMIN_TOKEN": "test-admin",
+    "MCP_TOKEN": "test-mcp",
     "EVAL_HOOKS_ENABLED": "true",
     "PROVIDERS_FILE": str(ROOT / "config" / "providers.mock.yaml"),
     "MOCK_LLM_URL": f"http://127.0.0.1:{PORTS['mock']}",

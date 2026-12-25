@@ -135,6 +135,8 @@ async def test_promoted_prompt_is_used_and_an_outage_keeps_it(agent, stub, new_c
     session_id, _, _ = await new_chat("asha")
     stub.prompt = {
         "version": 7,
+        "model": "best",
+        "params": {"temperature": 0.3, "stream": True},
         "messages": [{"role": "system", "content": "Hi {{customer_name}}"}],
     }
     stub.script = [say("Hello!"), say("Hello!")]
@@ -142,6 +144,7 @@ async def test_promoted_prompt_is_used_and_an_outage_keeps_it(agent, stub, new_c
     headers, body = stub.requests[-1]
     assert headers["X-Tomato-Prompt"] == "refund-agent@7"
     assert body["messages"][0]["content"] == "Hi Asha"
+    assert (body["model"], body["temperature"], body["stream"]) == ("best", 0.3, False)
 
     stub.prompt = None
     agent._prompts._checked = float("-inf")

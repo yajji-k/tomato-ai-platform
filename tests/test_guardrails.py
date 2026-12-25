@@ -1,7 +1,10 @@
+import time
+
 import orjson
 import pytest
 from support import sse_chunks
 
+from tomato.common import spoken
 from tomato.common.pii import Redactor
 from tomato.gateway.guardrails import parse_verdict
 
@@ -37,6 +40,72 @@ SCHEMA = {
 )
 def test_redaction(text, expected):
     assert Redactor().text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Numbers said in pairs, in digits and words, in English words, and with repeats.
+        ("मेरा नंबर अट्ठानवे सतहत्तर पैंसठ तैंतालीस इक्कीस है", "मेरा नंबर [PHONE_1] है"),
+        ("अठानबे सतहत्तर पैंसठ तैंतालीस इक्कीस", "[PHONE_1]"),
+        ("फ़ोन 98765 चार तीन दो एक शून्य।", "फ़ोन [PHONE_1]।"),
+        ("नाइन एट सेवन सिक्स फाइव फोर थ्री टू वन ज़ीरो पर", "[PHONE_1] पर"),
+        ("नौ आठ डबल सात ट्रिपल पाँच दो एक शून्य", "[PHONE_1]"),
+        ("nau aath saat chhe paanch char teen do ek shunya", "[PHONE_1]"),
+        ("ऑर्डर 2025 नौ आठ सात छः पांच चार तीन दो एक शून्य", "ऑर्डर 2025 [PHONE_1]"),
+        # The same number in any form is one placeholder.
+        ("9876543210 यानी नौ आठ सात छह पांच चार तीन दो एक शून्य", "[PHONE_1] यानी [PHONE_1]"),
+        ("९८७६५–४३२१०", "[PHONE_1]"),
+        ("आधार २३४५ ६७८९ ०१२३", "आधार [AADHAAR_1]"),
+        ("आधार नंबर तेईस पैंतालीस सड़सठ नवासी शून्य एक तेईस", "आधार नंबर [AADHAAR_1]"),
+        ("दो तीन चार पांच छह सात आठ नौ शून्य एक दो तीन", "[AADHAAR_1]"),
+        ("मेरा पैन ABCDE १२३४ F है", "मेरा पैन [PAN_1] है"),
+        ("पैनABCDE1234Fहै", "पैन[PAN_1]है"),
+        ("ईमेल राजेश@उदाहरण.भारत।", "ईमेल [EMAIL_1]।"),
+        ("ईमेल राजेश डॉट के एट जीमेल डॉट कॉम है", "ईमेल [EMAIL_1] है"),
+        ("asha at the rate gmail dot co dot in par", "[EMAIL_1] par"),
+        ("asha@gmail डॉट कॉम", "[EMAIL_1]"),
+    ],
+)
+def test_hindi_redaction(text, expected):
+    assert Redactor().text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "मुझे दो पिज़्ज़ा और तीन कोक चाहिए, चार बजे तक",
+        "दस बीस तीस चालीस पचास साठ सत्तर अस्सी नब्बे",
+        "चारों ऑर्डर, सातवें दिन, दोनों रद्द करें",
+        "एक दो तीन चार पांच छह सात आठ नौ",
+        "रिफंड ₹४५० ऑर्डर TMT-1001 तारीख २५-१२-२०२५",
+        "We met at home. In the end we ordered at tomato.com",
+        "a frying pan costs about 1234 a piece",
+        "pick one, two or three; 10, 20, 30, 40",
+    ],
+)
+def test_ordinary_text_is_left_alone(text):
+    assert Redactor().text(text) == text
+
+
+def test_every_hindi_number_is_known():
+    lines = [line.split() for line in spoken._HINDI_LINES.strip().splitlines()]
+    assert [len(line) for line in lines] == [10] * 10
+    for tens, line in enumerate(lines):
+        for ones, spellings in enumerate(line):
+            for word in spellings.split("/"):
+                said = f"{word} दो दो दो दो दो दो दो दो दो दो दो"
+                digits = (str(tens) if tens else "") + str(ones) + "2" * 11
+                run = spoken._ANY_RUN.fullmatch(said)
+                assert run and "".join(t[2] for t in spoken._tokens(said)) == digits, word
+
+
+def test_redaction_time_grows_with_length():
+    """A pattern that backtracks would take minutes on these."""
+    start = time.monotonic()
+    for unit in ("a", "a.", "नौ ", "9 ", "x dot ", "pan A ", "एक@", "one-", "राजेश एट "):
+        Redactor().text(unit * 20_000)
+    assert time.monotonic() - start < 10
 
 
 def test_redacted_json_stays_valid():
