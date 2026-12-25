@@ -65,6 +65,7 @@ Errors use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`:
 | HTTP | `code` | When |
 |---|---|---|
 | 400 | `invalid_request` | Malformed body |
+| 400 | `provider_rejected_request` | Every provider tried refused the request as invalid |
 | 400 | `blocked_topic` | The team's policy blocks the topic |
 | 401 | `invalid_api_key` | Missing, unknown or revoked key |
 | 422 | `schema_validation_failed` | Output failed the JSON schema after one repair |
@@ -102,7 +103,7 @@ Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, 
 - `kind`: `request`, `eval`, `shadow`, `guardrail` (the gateway's own topic check; not charged to the team's budget)
 - `status`: `ok`, `error`, `blocked`, `rate_limited`, `budget_exceeded`, `cancelled`
 - `attempts`: `[{"provider", "model", "outcome", "status", "ms", "error"}]`, with `outcome` one of `ok`, `error`, `timeout`, `rate_limited`, `chaos`, `breaker_open`
-- `overhead_ms`: total time minus time spent waiting on providers
+- `overhead_ms`: time the gateway itself added. Total time minus time waiting on providers; for a stream, counted up to the first byte sent
 - `request_preview` and `response_preview` are redacted and cut to 2,000 characters. No other field holds message text.
 
 Error rate is `status = 'error'` over `kind = 'request'`. Spend by team is the sum of `cost_micro_inr`.
