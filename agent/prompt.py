@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import aiohttp
@@ -20,6 +20,8 @@ SEED = Path(__file__).parent / "seed" / "prompts.json"
 class Prompt:
     messages: list[dict]
     version: int | None = None  # None: the built-in copy, which the registry does not know
+    model: str = "auto"  # "auto" leaves the choice to AGENT_MODEL
+    params: dict = field(default_factory=dict)
 
     def render(self, **variables: str) -> list[dict]:
         def fill(text: str) -> str:
@@ -58,7 +60,12 @@ class PromptSource:
                 body = await response.json()
             messages = [{"role": m["role"], "content": str(m["content"])} for m in body["messages"]]
             if messages:
-                self._current = Prompt(messages, int(body["version"]))
+                self._current = Prompt(
+                    messages,
+                    int(body["version"]),
+                    str(body.get("model") or "auto"),
+                    dict(body.get("params") or {}),
+                )
         except (aiohttp.ClientError, TimeoutError, KeyError, TypeError, ValueError) as e:
             # Not the exception itself: aiohttp puts the request headers, and so the key, in it.
             reason = getattr(e, "status", type(e).__name__)
