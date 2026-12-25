@@ -26,6 +26,7 @@ from .errors import GatewayError
 from .guardrails import TopicGuard
 from .providers import ProviderClient
 from .routing import POLICIES, Executor, Router
+from .shadow import Shadow
 from .teams import TeamStore
 from .traces import TraceEmitter
 
@@ -77,6 +78,7 @@ async def lifespan(app: Starlette):
         router = Router(registry, redis)
         traces = TraceEmitter(redis)
         cache = SemanticCache(redis, pool, embedder)
+        client, breaker = ProviderClient(session), Breaker(redis)
         chat = ChatService(
             settings,
             registry,
@@ -85,9 +87,11 @@ async def lifespan(app: Starlette):
             cache,
             TopicGuard(embedder),
             router,
-            Executor(ProviderClient(session), Breaker(redis), registry, settings),
+            Executor(client, breaker, registry, settings),
             traces,
         )
+        shadow = Shadow(chat, client, breaker, redis, pool)
+        chat.on_answer = shadow.offer
         app.state.chat, app.state.registry = chat, registry
         app.state.pool, app.state.redis = pool, redis
         jobs = [
@@ -98,6 +102,7 @@ async def lifespan(app: Starlette):
                 teams.listen(listener),
                 traces.run(),
                 _purge_forever(cache),
+                shadow.run(settings.shadow_concurrency),
             )
         ]
         yield

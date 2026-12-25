@@ -36,6 +36,7 @@ Open `/admin` on the control plane and sign in with `ADMIN_TOKEN`.
 - **Teams**: budgets, limits, routing policy, blocked topics, keys and routes.
 - **Prompts**: versions, a line diff, and promotion or rollback without a deploy.
 - **Evals**: run prompt versions against models and compare accuracy, latency and cost.
+- **Experiments**: shadow runs and A/B tests of a candidate model, with their reports.
 
 Two background processes do the work:
 
@@ -76,6 +77,25 @@ Phone numbers, emails, Aadhaar and PAN numbers become placeholders such as `[PHO
 
 One number gets one placeholder, however it is written. Names and street addresses are not detected.
 
+## Try a candidate model on real traffic
+
+Start either kind under **Experiments** in `/admin`, for a share of one team's traffic or of one route.
+
+**Shadow.** Users keep the usual answer. A copy of the request goes to the candidate in the background, and the report compares time, cost, errors, equal answers and valid JSON over the same requests. An optional judge model reads both answers, in shuffled order, and says which is better.
+
+A shadow call can't hurt a real one. It starts after the real answer is finished, from a short queue that drops copies when full. It has its own circuit breaker, its rate limits and speed don't affect routing, and the platform pays for it, up to the experiment's budget. Tool calls the candidate asks for are compared, never run.
+
+**A/B.** The candidate really answers its share, with the usual models as its fallback. A session (`X-Tomato-Session`, or `user` in the body) stays in one arm, and the arms don't share cached answers. The report compares error rate, latency, cost and feedback live. Apps send feedback with their team key:
+
+```sh
+curl localhost:8080/api/feedback -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"trace_id": "<X-Tomato-Trace-Id of the answer>", "score": 1}'
+```
+
+A difference is called clear only when its 95% interval leaves out zero, with at least 30 samples on each side. The interval treats requests as independent, so be careful when a few sessions send most of them, and decide how long to run before looking.
+
+Evals, chaos tests and requests that the candidate can't take (too long, tools, images) stay out of both. Requests that name a model stay out of A/B tests.
+
 ## How a request flows
 
 1. **Key lookup** from memory (Postgres on a miss, refreshed at once when settings change).
@@ -97,6 +117,8 @@ One number gets one placeholder, however it is written. Names and street address
 - If Redis is down, requests are served without limits, budgets or breakers. That is a choice: an outage there should not stop every team.
 - The embedding model knows English only. Other languages get exact cache matches.
 - When a client leaves mid-stream, or a provider sends no token counts, usage is estimated and the trace says so.
+- Shadow calls share the provider with real ones. With a single local Ollama, the candidate competes for the same GPU, so keep the percentage low there.
+- A shadow run can't compare the tool calls of a streamed answer.
 - `n` above 1 is refused.
 
 ## Develop

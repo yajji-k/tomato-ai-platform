@@ -22,7 +22,7 @@ Python 3.12+, FastAPI, asyncpg (no ORM), Postgres 16 with pgvector, Redis 7. Set
 ## Migrations
 
 Plain SQL in `migrations/`, applied in name order by `python -m tomato.common.migrate`. A merged file never changes.
-`001`-`099` platform core, `100`-`199` prompts and evals, `200`-`299` refund agent.
+`001`-`099` platform core, `100`-`199` prompts and evals, `200`-`299` refund agent, `300`-`399` experiments.
 
 Core tables (see `001_core.sql`): `teams`, `api_keys`, `routes`, `semantic_cache`, `traces`.
 
@@ -30,6 +30,8 @@ Prompt and eval tables (see `100_prompts_evals.sql`):
 
 - `prompts`, `prompt_versions` (never edited after creation), `prompt_labels` (promotion moves the label `production`), `prompt_label_history` (every move)
 - `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results`
+
+Experiment tables (see `300_experiments.sql`): `experiments`, `feedback`.
 
 The refund agent keeps its mock orders, refunds and chats in the Postgres schema `shop`. It reads the `production` version of the prompt `refund-agent`, and its seed prompts and eval cases are in `agent/seed/`.
 
@@ -54,9 +56,9 @@ Request headers:
 | `X-Tomato-Cache: bypass` | Skip the semantic cache |
 | `X-Tomato-Session: <id>` | Groups traces, for example one agent run |
 | `X-Tomato-Prompt: <name>@<version>` | Records which prompt version was used |
-| `X-Tomato-Kind: eval` or `shadow` | Sets the trace kind. Default `request` |
+| `X-Tomato-Kind: eval` | Marks an eval call: trace kind `eval`, and no experiments |
 
-Response headers: `X-Tomato-Trace-Id`, `X-Tomato-Provider`, `X-Tomato-Model`, `X-Tomato-Cache` (`hit`, `miss`, `bypass`, `off`), `X-Tomato-Fallback` (`true`, `false`), `X-Tomato-Schema-Repaired`, and `X-RateLimit-Limit-Requests` / `X-RateLimit-Remaining-Requests`.
+Response headers: `X-Tomato-Trace-Id`, `X-Tomato-Provider`, `X-Tomato-Model`, `X-Tomato-Cache` (`hit`, `miss`, `bypass`, `off`), `X-Tomato-Fallback` (`true`, `false`), `X-Tomato-Schema-Repaired`, `X-Tomato-Experiment` (`<id>/control` or `<id>/candidate`, in an A/B test), and `X-RateLimit-Limit-Requests` / `X-RateLimit-Remaining-Requests`.
 
 Errors use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`:
 
@@ -101,6 +103,12 @@ Evals (`tomato/control/evals.py`, checks in `tomato/common/scoring.py`):
 - `GET|POST /api/admin/evals/runs` with `{"dataset", "prompt", "versions": [1, 2], "models": [...]}`, `GET /api/admin/evals/runs/{id}` (the comparison), `POST /api/admin/evals/runs/{id}/cancel`
 - A case's `expected` takes `equals`, `contains`, `not_contains` and `json`. A call the gateway answered with another model is an error, not a result
 
+Experiments (`tomato/control/experiments.py`):
+
+- `GET|POST /api/admin/experiments` with `{"team_id", "name", "kind": "shadow"|"ab", "candidate", "percent", "route"}`, and for shadow also `"judge_model"` and `"budget_inr"` (default 100). `route` is a route name, a policy, `default` (requests such as `auto`), or null for all traffic. One running experiment per kind, team and route; the more specific one applies
+- `GET /api/admin/experiments/{id}` (with the report), `PATCH` with `{"percent", "budget_inr"}`, `POST .../{id}/stop`, `DELETE`
+- For apps, with a team key: `POST /api/feedback` with `{"trace_id", "score"}`, 0 to 1. Sending again replaces the score
+
 Dashboard: `GET /api/admin/metrics?range=1h|24h|7d|30d&team_id`. The UI is at `/admin`.
 
 `python -m tomato.control.seed [directory]` loads prompts and datasets from JSON files, by default `agent/seed/`. It never changes a name that exists.
@@ -116,11 +124,12 @@ A config write publishes the team id on the Redis channel `tomato:config`, so ga
 
 Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, `e`, holding JSON whose keys are the columns of the `traces` table, plus `"v": 1`. `ts` is ISO 8601 UTC. The worker inserts with `ON CONFLICT DO NOTHING`, so delivering an event twice is safe. It deletes an entry from the stream once stored, and moves one Postgres can't accept to `tomato:traces:dead`.
 
-- `kind`: `request`, `eval`, `shadow`, `guardrail` (the gateway's own topic check; not charged to the team's budget)
+- `kind`: `request`, `eval`, `shadow`, `guardrail` (the gateway's own topic check). The team's budget is not charged for `shadow` and `guardrail`
 - `status`: `ok`, `error`, `blocked`, `rate_limited`, `budget_exceeded`, `cancelled`
 - `attempts`: `[{"provider", "model", "outcome", "status", "ms", "error"}]`, with `outcome` one of `ok`, `error`, `timeout`, `rate_limited`, `chaos`, `breaker_open`
 - `overhead_ms`: time the gateway itself added. Total time minus time waiting on providers; for a stream, counted up to the first byte sent
-- `request_preview` and `response_preview` are redacted and cut to 2,000 characters. No other field holds message text.
+- `request_preview` and `response_preview` are redacted and cut to 2,000 characters. No other field holds message text, except a judge's redacted `reason` in `tags`.
+- `tags`: for an A/B request `{"experiment", "arm"}`. For a shadow copy `{"experiment", "shadow_of", "same", "schema_ok", "primary": {"model", "ms", "cost_micro_inr", "tokens"}}`. For a judge's call `{"experiment", "judges", "verdict": "candidate"|"primary"|"tie", "reason"}`
 
 Error rate is `status = 'error'` over `kind = 'request'`. Latency percentiles cover `status = 'ok'`. Spend by team is the sum of `cost_micro_inr` over every kind.
 
@@ -131,9 +140,10 @@ Error rate is `status = 'error'` over `kind = 'request'`. Latency percentiles co
 | `rpm:{key_id}` | Sorted set, the last 60 s of requests |
 | `budget:{team_id}:{period}` | Hash `cost`, `tokens`, `requests`. Rebuilt from `traces` if lost |
 | `resv:{team_id}` | Sorted set of budget reservations for requests in flight |
-| `breaker:{scope}:{provider}` | Circuit breaker state |
+| `breaker:{scope}:{provider}` | Circuit breaker state. Scopes: `live`, `chaos:{team_id}`, `shadow` |
 | `cool:{provider}/{model}` | Rate-limited by the provider until it expires |
 | `lat:{provider}/{model}` | Moving average latency, for `fastest` |
 | `cache:{team_id}:{epoch}:{hash}` | Exact-match cache entry |
 | `cachectx:{team_id}:{context}` | Set while the semantic cache holds something to compare with |
 | `cachestats:{team_id}` | Hash `hit`, `miss` |
+| `shadow:{experiment_id}` | Hash `cost` (rebuilt from `traces` if lost), `skipped` |

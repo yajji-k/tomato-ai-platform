@@ -4,6 +4,7 @@ import { traceDetail, traces } from "./traces.js";
 import { teamDetail, teams } from "./teams.js";
 import { promptDetail, prompts } from "./prompts.js";
 import { evals, runDetail } from "./evals.js";
+import { experimentDetail, experiments } from "./experiments.js";
 
 const SECTIONS = {
   overview: { title: "Overview", list: overview },
@@ -11,6 +12,7 @@ const SECTIONS = {
   teams: { title: "Teams", list: teams, detail: teamDetail },
   prompts: { title: "Prompts", list: prompts, detail: promptDetail },
   evals: { title: "Evals", list: evals, detail: runDetail },
+  experiments: { title: "Experiments", list: experiments, detail: experimentDetail },
 };
 const bar = document.getElementById("bar");
 const nav = document.getElementById("nav");

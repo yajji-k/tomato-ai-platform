@@ -71,7 +71,7 @@ async def hydrate(
     row = await pool.fetchrow(
         "SELECT coalesce(sum(cost_micro_inr), 0)::bigint AS cost, "
         "coalesce(sum(total_tokens), 0)::bigint AS tokens, count(*) AS requests FROM traces "
-        "WHERE team_id = $1 AND ts >= $2 AND kind <> 'guardrail' "
+        "WHERE team_id = $1 AND ts >= $2 AND kind NOT IN ('guardrail', 'shadow') "
         "AND status IN ('ok', 'error', 'cancelled')",
         team_id, period_start(period),
     )  # fmt: skip

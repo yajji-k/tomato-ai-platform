@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from tomato.common.db import _setup
 from tomato.common.registry import Model, Provider, Registry
 from tomato.common.settings import ROOT
-from tomato.control import deps, evals, metrics, prompts, ui
+from tomato.control import deps, evals, experiments, metrics, prompts, ui
 
 DATABASE = os.environ.get(
     "OPS_TEST_DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato_ops_test"
@@ -53,7 +53,7 @@ async def clean(pool):
 @asynccontextmanager
 async def _client(pool, redis):
     app = FastAPI()
-    for module in (prompts, evals, metrics, ui):
+    for module in (prompts, evals, experiments, metrics, ui):
         app.include_router(module.router)
     models = {n: Model(provider="mock", name=n) for n in ("small", "large")}
     provider = Provider("mock", "http://unused", None, frozenset(), models=models)

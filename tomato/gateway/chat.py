@@ -5,7 +5,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +22,7 @@ from tomato.common.settings import Settings
 
 from .cache import Lookup, SemanticCache, prepare
 from .errors import GatewayError, bad_request
+from .experiments import Assignment, assign
 from .guardrails import OutputSchema, TopicGuard
 from .providers import ProviderError, read_usage
 from .routing import Executor, Plan, Router, Run, estimate_tokens
@@ -64,7 +65,18 @@ class Call:
     blocked_topic: str | None = None
     schema_repaired: bool = False
     request_preview: str = ""
+    assignment: Assignment | None = None
+    tags: dict = field(default_factory=dict)
     settled: bool = False
+
+    @property
+    def kind(self) -> str:
+        return "eval" if self.headers_in.get("x-tomato-kind", "") == "eval" else "request"
+
+    @property
+    def in_experiments(self) -> bool:
+        """Evals and chaos tests would distort what an experiment measures."""
+        return self.kind == "request" and not self.run.chaos
 
     def elapsed_ms(self) -> float:
         return (time.monotonic() - self.started) * 1000
@@ -80,6 +92,8 @@ class Call:
             h["X-Tomato-Model"] = self.run.model.name
         if self.schema_repaired:
             h["X-Tomato-Schema-Repaired"] = "true"
+        if self.assignment:
+            h["X-Tomato-Experiment"] = self.assignment.label
         if self.admission:
             h["X-RateLimit-Limit-Requests"] = str(self.team.rpm)
             h["X-RateLimit-Remaining-Requests"] = str(max(0, self.team.rpm - self.admission.used))
@@ -103,6 +117,8 @@ class ChatService:
         self.limiter, self.cache, self.guard = limiter, cache, guard
         self.router, self.executor, self.traces = router, executor, traces
         self._background: set[asyncio.Task] = set()
+        # Told about every request a model answered. Must return at once. See shadow.py.
+        self.on_answer: Callable[[Call, dict], None] | None = None
 
     # --- entry point ---
 
@@ -142,6 +158,8 @@ class ChatService:
         schema = OutputSchema.of(body)
         self._read_chaos(call)
         call.plan = self.router.plan(team, body)
+        if call.in_experiments:
+            self._assign(call)
         if not call.plan.models:
             raise GatewayError(
                 503, "all_providers_failed", "No model is available right now.", "server_error"
@@ -176,6 +194,13 @@ class ChatService:
         wanted = {n.strip().strip("\"'<>").casefold() for part in names for n in part.split(",")}
         call.run.chaos = frozenset(n for n in self.registry.names if n.casefold() in wanted)
         call.run.scope = f"chaos:{call.team.id}"
+
+    def _assign(self, call: Call) -> None:
+        user = call.body.get("user")
+        unit = call.headers_in.get("x-tomato-session") or user or call.trace_id
+        call.plan, call.assignment = assign(call.team, call.plan, call.body, unit, self.registry)
+        if call.assignment:
+            call.tags |= call.assignment.tags
 
     async def _admit(self, call: Call) -> None:
         team = call.team
@@ -260,7 +285,8 @@ class ChatService:
         if call.headers_in.get("x-tomato-cache", "").lower() == "bypass" or call.run.chaos:
             call.cache = "bypass"
             return False
-        call.lookup = prepare(call.team, call.body, bool(call.redactor.counts))
+        variant = call.assignment.label if call.assignment else ""
+        call.lookup = prepare(call.team, call.body, bool(call.redactor.counts), variant)
         if not call.lookup:
             call.cache = "bypass"
             return False
@@ -343,6 +369,7 @@ class ChatService:
         }
         await self._finish(call, "ok", 200, None, text or _tool_text(message))
         self._remember(call, choice, text)
+        self._answered(call, message)
         if call.body.get("stream"):
             return self._replay(call, message, choice.get("finish_reason") or "stop")
         return Response(orjson.dumps(result), 200, call.headers(), "application/json")
@@ -433,6 +460,7 @@ class ChatService:
             if wants_usage(call.body):
                 yield frame.usage(usage_json(call))
             yield b"data: [DONE]\n\n"
+            self._answered(call, {"content": "".join(text), "tool_calls": has_tools})
         finally:
             if not call.settled:  # the client went away
                 self._charge(call, call.run.model, usage, "".join(text))
@@ -477,6 +505,14 @@ class ChatService:
                 log.error("could not settle %s: %s", call.trace_id, type(e).__name__)
         self._emit(call, status, http_status, code, text)
 
+    def _answered(self, call: Call, message: dict) -> None:
+        if not self.on_answer:
+            return
+        try:
+            self.on_answer(call, message)
+        except Exception:
+            log.exception("could not hand over %s", call.trace_id)
+
     def _emit(
         self,
         call: Call,
@@ -492,7 +528,6 @@ class ChatService:
             overhead = latency - waited
         else:
             overhead = call.ttft_ms - call.guard_s * 1000 - sum(a["ms"] for a in call.run.attempts)
-        wanted_kind = call.headers_in.get("x-tomato-kind", "")
         prompt = re.fullmatch(
             r"([\w.\-]{1,100})@v?(\d{1,9})", call.headers_in.get("x-tomato-prompt", "").strip()
         )
@@ -500,7 +535,7 @@ class ChatService:
         self.traces.emit(
             {
                 "trace_id": call.trace_id,
-                "kind": kind or (wanted_kind if wanted_kind in ("eval", "shadow") else "request"),
+                "kind": kind or call.kind,
                 "ts": call.ts.isoformat(),
                 "team_id": call.team.id,
                 "key_id": call.team.key_id,
@@ -535,7 +570,7 @@ class ChatService:
                 "session_id": redact(session)[:200] if session else None,
                 "request_preview": call.request_preview,
                 "response_preview": redact(text)[:PREVIEW] if text else None,
-                "tags": {},
+                "tags": call.tags,
             }
         )
 
@@ -651,10 +686,10 @@ def text_of(message: dict) -> str:
     return content or ""
 
 
-def preview(messages: list[dict]) -> str:
+def preview(messages: list[dict], limit: int = PREVIEW) -> str:
     """The end of the conversation, which is what someone reading a trace needs."""
     lines = [f"{m['role']}: {text_of(m) or _tool_text(m)}" for m in messages]
-    return "\n".join(lines)[-PREVIEW:]
+    return "\n".join(lines)[-limit:]
 
 
 def _tool_text(message: dict) -> str:

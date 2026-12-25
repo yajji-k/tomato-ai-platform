@@ -31,6 +31,7 @@ class Plan:
     route: str
     policy: str
     models: list[Model]
+    pinned: bool = False  # the caller named the model
 
 
 def estimate_tokens(request: dict) -> tuple[int, int]:
@@ -38,6 +39,23 @@ def estimate_tokens(request: dict) -> tuple[int, int]:
     chars = len(str(request["messages"])) + len(str(request.get("tools") or ""))
     limit = request.get("max_completion_tokens") or request.get("max_tokens")
     return max(1, chars // 4), min(limit or DEFAULT_OUTPUT_TOKENS, DEFAULT_OUTPUT_TOKENS * 4)
+
+
+def has_images(request: dict) -> bool:
+    return any(
+        isinstance(m.get("content"), list)
+        and any(p.get("type") == "image_url" for p in m["content"])
+        for m in request["messages"]
+    )
+
+
+def fits(model: Model, request: dict, prompt_tokens: int, images: bool) -> bool:
+    """Whether this model can take the request at all."""
+    return (
+        (model.tools or not request.get("tools"))
+        and (model.vision or not images)
+        and prompt_tokens < model.context
+    )
 
 
 class Router:
@@ -59,23 +77,12 @@ class Router:
         ranked = self.rank(policy, models, request)
         if pinned:
             ranked = [pinned] + [m for m in ranked if m != pinned]
-        return Plan(label, policy, ranked)
+        return Plan(label, policy, ranked, pinned is not None)
 
     def rank(self, policy: str, models: list[Model], request: dict) -> list[Model]:
         prompt, output = estimate_tokens(request)
         limit = request.get("max_completion_tokens") or request.get("max_tokens")
-        has_images = any(
-            isinstance(m.get("content"), list)
-            and any(p.get("type") == "image_url" for p in m["content"])
-            for m in request["messages"]
-        )
-
-        def fits(m: Model) -> bool:
-            return (
-                (m.tools or not request.get("tools"))
-                and (m.vision or not has_images)
-                and prompt < m.context
-            )
+        images = has_images(request)
 
         def score(m: Model) -> tuple:
             cost = prompt * m.input_usd + output * m.output_usd
@@ -88,7 +95,7 @@ class Router:
             starved = m.reasoning and limit is not None and limit < REASONING_NEEDS
             return (starved, *order)
 
-        return sorted([m for m in models if fits(m)] or models, key=score)
+        return sorted([m for m in models if fits(m, request, prompt, images)] or models, key=score)
 
     async def observe(self, model: Model, ttft_ms: float, total_ms: float, tokens: int) -> None:
         """Moving average of the time to a 200-token answer, so long answers don't look slow."""

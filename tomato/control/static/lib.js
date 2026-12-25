@@ -129,5 +129,5 @@ export const fmt = {
   clock: (v) => when(v, CLOCK),
 };
 
-const LEVEL = { ok: "good", done: "good", closed: "good", error: "critical", failed: "critical", open: "critical", blocked: "warning", rate_limited: "warning", budget_exceeded: "warning", half_open: "warning", cancelled: "" };
+const LEVEL = { ok: "good", done: "good", closed: "good", running: "good", error: "critical", failed: "critical", open: "critical", blocked: "warning", rate_limited: "warning", budget_exceeded: "warning", half_open: "warning", cancelled: "" };
 export const tag = (state) => h("span", { class: `tag ${LEVEL[state] ?? ""}` }, state.replaceAll("_", " "));

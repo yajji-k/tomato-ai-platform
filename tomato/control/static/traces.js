@@ -59,6 +59,7 @@ export async function traceDetail(ctx, id) {
     t.schema_repaired && ["Output", "repaired once to match the JSON schema"],
     t.prompt_name && ["Prompt", h("a", { href: `#/prompts/${encodeURIComponent(t.prompt_name)}` }, `${t.prompt_name} v${t.prompt_version}`)],
     t.session_id && ["Session", h("a", { href: `#/traces?session=${encodeURIComponent(t.session_id)}` }, t.session_id)],
+    t.tags.experiment && ["Experiment", h("a", { href: `#/experiments/${t.tags.experiment}` }, t.tags.arm ? `${t.tags.arm} arm` : "shadow copy")],
     ["Kind", `${t.kind}${t.stream ? ", streamed" : ""}`],
     ["Trace id", t.trace_id],
   ].filter(Boolean);

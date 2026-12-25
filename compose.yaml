@@ -50,6 +50,9 @@ services:
       redis: {condition: service_healthy}
   gateway:
     <<: *app
+    environment:
+      <<: *env
+      SHADOW_CONCURRENCY: ${SHADOW_CONCURRENCY:-2}
     command: [uvicorn, tomato.gateway.app:app, --host, 0.0.0.0, --port, "8000", --workers, "2", --no-access-log]
   control:
     <<: *app
