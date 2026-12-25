@@ -51,6 +51,12 @@ class Settings:
     breaker_window_s: float = field(default_factory=lambda: float(_env("BREAKER_WINDOW_S", "30")))
     breaker_open_s: float = field(default_factory=lambda: float(_env("BREAKER_OPEN_S", "15")))
 
+    # Eval runner
+    gateway_url: str = field(
+        default_factory=lambda: _env("GATEWAY_URL", "http://localhost:8000").rstrip("/")
+    )
+    eval_concurrency: int = field(default_factory=lambda: int(_env("EVAL_CONCURRENCY", "1")))
+
 
 @cache
 def get_settings() -> Settings:
