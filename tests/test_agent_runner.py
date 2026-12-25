@@ -205,6 +205,15 @@ async def test_http_api(agent, stub):
         ("The refund (₹1000) is pending approval since it exceeds ₹1000.", False),
         ("I'll process your refund now.", False),
         ("It takes 5-7 business days.", False),
+        ("Aapke order ke liye, humne apni taraf se refund kiya, lekin wo deliver hua tha.", False),
+        ("Humne refund kiya, lekin abhi tak delivery nahi hua.", False),
+        ("Aapka refund ho gaya hai.", False),
+        ("Aapko refund mil jayega.", False),
+        ("आपका रिफंड कर दिया गया है।", False),
+        ("आपको पैसे मिल जाएंगे।", False),
+        ("Abhi koi refund nahi kiya gaya hai.", True),
+        ("रिफंड नहीं किया जा सकता।", True),
+        ("Kya aap refund chahte hain?", True),
         ("If it is an hour late, you will get a full refund.", True),
         ("You could get ₹1000 back. Shall I refund it?", True),
         ("Your food is on its way.", True),
@@ -241,3 +250,17 @@ async def test_a_check_mistaken_for_a_refund_is_corrected(agent, stub, pool, new
     assert "call issue_refund now" in stub.requests[1][1]["messages"][-1]["content"]
     [refund] = (await shop.outcomes(pool, session_id))["refunds"]
     assert refund["amount_inr"] == 435
+
+
+async def test_other_languages_also_get_the_result_in_fixed_words(agent, stub, new_chat):
+    session_id, _, orders = await new_chat("meera")
+    claim = {"order_id": orders[0]["order_id"], "reason": "bad_quality"}
+    claim["items"] = [{"line": 1, "quantity": 4}]
+    tamil = "உங்கள் பணம் திருப்பி அனுப்பப்பட்டது."  # "your money was sent back"
+    stub.script = [call("issue_refund", **claim), say(tamil)]
+    reply, _ = await turn(agent, session_id, "x")
+    assert reply.startswith(tamil) and reply.endswith("Nothing has been refunded so far.")
+
+    stub.script = [call("issue_refund", **claim), say("A person will look at this for you.")]
+    reply, _ = await turn(agent, session_id, "x")
+    assert reply == "A person will look at this for you."

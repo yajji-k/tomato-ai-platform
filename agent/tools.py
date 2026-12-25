@@ -45,6 +45,8 @@ class RefundArgs(BaseModel):
     reason: Literal[tuple(REASONS)]
     items: Annotated[list[Item], BeforeValidator(_maybe_json)] = Field(default=[], max_length=50)
 
+    whole_order_missing: bool = False
+
     def claim(self) -> policy.Claim:
         items: dict[int, int] = {}
         for item in self.items:
@@ -87,6 +89,10 @@ _CLAIM = {
             "required": ["line", "quantity"],
         },
     },
+    "whole_order_missing": {
+        "type": "boolean",
+        "description": "Only for not_delivered on an order marked delivered: true if nothing came",
+    },
 }
 
 TOOLS = [
@@ -128,6 +134,18 @@ async def run_tool(
         if name in ("check_refund", "issue_refund"):
             parsed = RefundArgs.model_validate(args)
             claim = parsed.claim()
+            if parsed.reason == "not_delivered" and not parsed.whole_order_missing:
+                # One missing item is easily taken for a missing order, which only a person settles.
+                checked = await shop.check_refund(pool, customer, parsed.order_id, claim)
+                if checked["code"] == "delivery_disputed":
+                    return {
+                        "order_id": parsed.order_id,
+                        "issued": False,
+                        "error": "Our records say this order was delivered.",
+                        "next": "If only some items did not come, call again with missing_item and "
+                        "their lines. If the customer says the whole order never came, call again "
+                        "with whole_order_missing true.",
+                    }
             if name == "check_refund":
                 result = await shop.check_refund(pool, customer, parsed.order_id, claim)
             else:

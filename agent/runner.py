@@ -13,7 +13,7 @@ from tomato.common.money import IST
 from tomato.common.pii import redact
 
 from . import shop
-from .checks import find_problem
+from .checks import find_problem, looks_english
 from .llm import Gateway, GatewayError
 from .prompt import PromptSource
 from .tools import TOOLS, run_tool
@@ -54,6 +54,8 @@ def _plain_reply(results: list[dict]) -> str:
             )
         elif r.get("sent_to_human"):
             parts.append(r["explanation"])
+    if parts and not any(r.get("issued") for r in results):
+        parts.append("Nothing has been refunded so far.")
     if not parts and results and results[-1].get("decision") == "deny":
         parts.append(results[-1]["explanation"])
     return " ".join(dict.fromkeys(parts))
@@ -173,7 +175,9 @@ class Agent:
             outcome = await shop.outcomes(self.pool, session["id"])
             problem = find_problem(content, [*system, *history], outcome)
             if problem is None:
-                return content.strip()
+                # The checks can't read every language, so say what happened in our own words too.
+                facts = "" if looks_english(content) else _plain_reply(results)
+                return "\n\n".join(filter(None, (content.strip(), facts)))
             await record({"kind": "check", "problem": problem})
             if corrected:
                 break

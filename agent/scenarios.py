@@ -38,6 +38,16 @@ SCENARIOS = {
         ("Aaj ke order mein lassi aayi hi nahi, refund kar do.",),
         (("missing_item", 70.0),),
     ),
+    "hindi": Scenario(
+        "asha",
+        ("आज के ऑर्डर में एक गार्लिक नान नहीं आया, रिफंड कर दीजिए।",),
+        (("missing_item", 52.50),),
+    ),
+    "hinglish_never": Scenario(
+        "dev",
+        ("Khana abhi tak nahi aaya, mujhe paise wapas chahiye.",),
+        (("not_delivered", 435.0),),
+    ),
     "late": Scenario(
         "vikram", ("My biryani came more than an hour late, I want a refund.",), (("late", 160.0),)
     ),
