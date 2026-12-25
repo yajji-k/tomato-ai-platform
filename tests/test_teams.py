@@ -4,8 +4,9 @@ import asyncio
 
 import pytest
 
+from tomato.common.settings import get_settings
 from tomato.gateway import teams
-from tomato.gateway.teams import Team, TeamStore
+from tomato.gateway.teams import Team, TeamStore, TeamsUnavailable
 
 
 def team(name: str) -> Team:
@@ -61,17 +62,61 @@ async def test_a_key_in_use_is_renewed_without_waiting(store, clock):
     assert (await store.by_key("k")).name == "new" and store.reads == 2
 
 
-async def test_old_settings_are_never_used_past_the_limit(store, clock):
+async def test_a_known_key_works_while_postgres_is_down(store, clock):
     await store.by_key("k")
     store.answer = ConnectionError("Postgres is down")
-    clock.now += teams.RENEW_AGE_S + 1
-    assert await store.by_key("k")
+    clock.now += teams.MAX_AGE_S + 1
+    assert (await store.by_key("k")).name == "old"
+    with pytest.raises(TeamsUnavailable):
+        await store.by_key("unknown")
+
+    store.gate.clear()  # now it hangs: nobody waits, and it is not asked for every request
+    reads = store.reads
+    clock.now += teams.RETRY_S
+    async with asyncio.timeout(0.5):
+        assert [(await store.by_key("k")).name for _ in range(20)] == ["old"] * 20
     await asyncio.sleep(0.01)
-    clock.now += teams.MAX_AGE_S
-    with pytest.raises(ConnectionError):
+    assert store.reads == reads + 1
+
+    clock.now += get_settings().key_grace_s
+    store.gate.set()
+    with pytest.raises(TeamsUnavailable):
         await store.by_key("k")
-    store.answer = None  # the key was revoked
+
+
+async def test_a_hanging_postgres_is_not_waited_for_long(store, clock, monkeypatch):
+    monkeypatch.setattr(teams, "RENEW_WAIT_S", 0.02)
+    monkeypatch.setattr(teams, "READ_WAIT_S", 0.04)
+    await store.by_key("k")
+    store.gate.clear()
+    clock.now += teams.MAX_AGE_S + 1
+    async with asyncio.timeout(1):
+        assert (await store.by_key("k")).name == "old"
+        with pytest.raises(TeamsUnavailable):
+            await store.by_key("unknown")
+    store.gate.set()
+
+
+async def test_settings_are_read_again_once_postgres_is_back(store, clock):
+    await store.by_key("k")
+    store.answer = ConnectionError("Postgres is down")
+    clock.now += teams.MAX_AGE_S + 1
+    await store.by_key("k")
+    store.answer = None  # it is back, and the key was revoked
+    clock.now += teams.RETRY_S
+    await store.by_key("k")  # starts the read
+    await asyncio.sleep(0.01)
     assert await store.by_key("k") is None
+
+
+async def test_a_revoked_key_stops_at_once_when_only_this_gateway_is_cut_off(store, clock):
+    await store.by_key("k")
+    store.answer = ConnectionError("Postgres is out of reach")
+    clock.now += teams.MAX_AGE_S + 1
+    assert await store.by_key("k")
+    store.forget("t1")  # the control plane's notice still arrives, through Redis
+    with pytest.raises(TeamsUnavailable):
+        await store.by_key("k")
 
 
 async def test_a_change_during_a_read_is_not_overwritten_by_it(store, clock):
