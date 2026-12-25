@@ -142,8 +142,8 @@ async def run_tool(
                         "order_id": parsed.order_id,
                         "issued": False,
                         "error": "Our records say this order was delivered.",
-                        "retry": "If only some items did not come, call again with missing_item and "
-                        "their lines. If the customer says the whole order never came, call again "
+                        "retry": "If only some items did not come, call again with "
+                        "missing_item and their lines. If the customer says the whole order never came, call again "
                         "with whole_order_missing true.",
                     }
             if name == "check_refund":
