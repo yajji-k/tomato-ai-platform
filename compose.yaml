@@ -43,7 +43,7 @@ services:
   migrate:
     <<: *app
     restart: "no"
-    command: [python, -m, tomato.common.migrate]
+    command: [sh, -c, "python -m tomato.common.migrate && python -m tomato.control.seed"]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -56,6 +56,13 @@ services:
   traces:
     <<: *app
     command: [python, -m, tomato.worker.traces]
+  evals:
+    <<: *app
+    environment:
+      <<: *env
+      GATEWAY_URL: http://gateway:8000
+      EVAL_CONCURRENCY: ${EVAL_CONCURRENCY:-1}
+    command: [python, -m, tomato.worker.evals]
   agent:
     <<: *app
     command: [uvicorn, agent.app:app, --host, 0.0.0.0, --port, "8002"]

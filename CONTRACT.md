@@ -14,7 +14,7 @@ Every part of the platform builds on this file. Change it in the same commit as 
 | Refund agent | `agent/` | 8002 | Reference app, all under `/agent`. Calls models only through the gateway |
 | Mock LLM | `tomato.mockllm.app` | 9100 | Fake providers for tests. Never enabled in production |
 
-`tomato.allinone` serves the gateway, control plane and refund agent and runs the trace worker in one process, for a small host.
+`tomato.allinone` serves the gateway, control plane and refund agent and runs the trace worker and eval runner in one process, for a small host.
 Python 3.12+, FastAPI, asyncpg (no ORM), Postgres 16 with pgvector, Redis 7. Settings are environment variables, listed in `.env.example` and read only in `tomato/common/settings.py`.
 
 **Where the hot path ends:** when the last byte is sent. Before that the gateway touches only its own memory, Redis, the provider, and Postgres on a key-cache miss or a semantic cache lookup. Traces go to an in-memory queue, then the Redis stream, then Postgres.
@@ -26,12 +26,10 @@ Plain SQL in `migrations/`, applied in name order by `python -m tomato.common.mi
 
 Core tables (see `001_core.sql`): `teams`, `api_keys`, `routes`, `semantic_cache`, `traces`.
 
-Planned tables, owned by the prompts and evals work:
+Prompt and eval tables (see `100_prompts_evals.sql`):
 
-- `prompts(id, name unique, description, created_at)`
-- `prompt_versions(id, prompt_id, version int, messages jsonb, variables text[], model, params jsonb, created_at, unique(prompt_id, version))`. Never edited after creation
-- `prompt_labels(prompt_id, label, version, updated_at, primary key(prompt_id, label))`. Promotion moves the label `production`
-- `eval_datasets`, `eval_cases(dataset_id, variables jsonb, expected jsonb)`, `eval_runs`, `eval_results(run_id, case_id, prompt_version, model, passed, score, latency_ms, cost_micro_inr, trace_id)`
+- `prompts`, `prompt_versions` (never edited after creation), `prompt_labels` (promotion moves the label `production`), `prompt_label_history` (every move)
+- `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results`
 
 The refund agent keeps its mock orders, refunds and chats in the Postgres schema `shop`. It reads the `production` version of the prompt `refund-agent`, and its seed prompts and eval cases are in `agent/seed/`.
 
@@ -91,14 +89,30 @@ Admin, `Authorization: Bearer $ADMIN_TOKEN`:
 - `GET /api/admin/providers` (models, prices, breaker state)
 - `GET /api/admin/traces?team_id&session_id&status&limit&before`, `GET /api/admin/traces/{trace_id}`
 
-Reserved for other work: `/api/admin/prompts*`, `/api/admin/evals*`, `/api/admin/metrics*`, `/admin` (UI), `/agent`.
+Prompts (`tomato/control/prompts.py`):
+
+- `GET|POST /api/admin/prompts`, `GET|DELETE /api/admin/prompts/{name}`, `POST /api/admin/prompts/{name}/versions`
+- `POST /api/admin/prompts/{name}/promote` with `{"version", "label": "production"}`. Rolling back is promoting the older version
+- For apps, with a team key: `GET /api/prompts/{name}?label=production` (or `?version=2`) → `{"name", "version", "label", "messages", "variables", "model", "params"}`, and `POST /api/prompts/{name}/render` with `{"variables", "label", "version"}` for the same with `{{placeholders}}` filled in. Cache the answer for a few seconds and keep a built-in copy, so the control plane being down does not stop the app
+
+Evals (`tomato/control/evals.py`, checks in `tomato/common/scoring.py`):
+
+- `GET|POST /api/admin/evals/datasets`, `GET|DELETE /api/admin/evals/datasets/{name}`, `POST /api/admin/evals/datasets/{name}/cases`
+- `GET|POST /api/admin/evals/runs` with `{"dataset", "prompt", "versions": [1, 2], "models": [...]}`, `GET /api/admin/evals/runs/{id}` (the comparison), `POST /api/admin/evals/runs/{id}/cancel`
+- A case's `expected` takes `equals`, `contains`, `not_contains` and `json`. A call the gateway answered with another model is an error, not a result
+
+Dashboard: `GET /api/admin/metrics?range=1h|24h|7d|30d&team_id`. The UI is at `/admin`.
+
+`python -m tomato.control.seed [directory]` loads prompts and datasets from JSON files, by default `agent/seed/`. It never changes a name that exists.
+
+Reserved for other work: `/agent`.
 Add each as a FastAPI router in its own file under `tomato/control/` and include it in `tomato/control/app.py`.
 
 A config write publishes the team id on the Redis channel `tomato:config`, so gateways drop their cached copy at once.
 
 ## Trace events
 
-Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, `e`, holding JSON whose keys are the columns of the `traces` table, plus `"v": 1`. `ts` is ISO 8601 UTC. The worker inserts with `ON CONFLICT DO NOTHING`, so delivering an event twice is safe.
+Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, `e`, holding JSON whose keys are the columns of the `traces` table, plus `"v": 1`. `ts` is ISO 8601 UTC. The worker inserts with `ON CONFLICT DO NOTHING`, so delivering an event twice is safe. It deletes an entry from the stream once stored, and moves one Postgres can't accept to `tomato:traces:dead`.
 
 - `kind`: `request`, `eval`, `shadow`, `guardrail` (the gateway's own topic check; not charged to the team's budget)
 - `status`: `ok`, `error`, `blocked`, `rate_limited`, `budget_exceeded`, `cancelled`
@@ -106,7 +120,7 @@ Redis stream `tomato:traces`, consumer group `store`. Each entry has one field, 
 - `overhead_ms`: time the gateway itself added. Total time minus time waiting on providers; for a stream, counted up to the first byte sent
 - `request_preview` and `response_preview` are redacted and cut to 2,000 characters. No other field holds message text.
 
-Error rate is `status = 'error'` over `kind = 'request'`. Spend by team is the sum of `cost_micro_inr`.
+Error rate is `status = 'error'` over `kind = 'request'`. Latency percentiles cover `status = 'ok'`. Spend by team is the sum of `cost_micro_inr` over every kind.
 
 ## Redis keys
 

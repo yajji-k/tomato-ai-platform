@@ -11,7 +11,7 @@ from tomato.common.redis import create_redis
 from tomato.common.registry import Registry
 from tomato.common.settings import get_settings
 
-from . import eval_hooks, operations, teams
+from . import eval_hooks, evals, metrics, operations, prompts, teams, ui
 
 
 @asynccontextmanager
@@ -32,6 +32,8 @@ app = FastAPI(title="Tomato AI Platform: control plane", lifespan=lifespan)
 app.include_router(eval_hooks.router)
 app.include_router(teams.router)
 app.include_router(operations.router)
+for extra in (prompts, evals, metrics, ui):
+    app.include_router(extra.router)
 
 
 @app.get("/healthz")

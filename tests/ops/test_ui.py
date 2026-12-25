@@ -1,0 +1,10 @@
+from tomato.control.ui import FILES
+
+
+async def test_page_and_its_files_are_served_with_a_strict_policy(api):
+    page = await api.get("/admin")
+    assert page.status_code == 200
+    assert "default-src 'self'" in page.headers["content-security-policy"]
+    for name in FILES:
+        assert (await api.get(f"/admin/{name}")).status_code == 200
+    assert (await api.get("/admin/ui.py")).status_code == 404

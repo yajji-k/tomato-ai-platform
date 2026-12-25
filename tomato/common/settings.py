@@ -59,6 +59,8 @@ class Settings:
     gateway_url: str = field(default_factory=lambda: _env("GATEWAY_URL", "http://localhost:8000"))
     control_url: str = field(default_factory=lambda: _env("CONTROL_URL", "http://localhost:8001"))
 
+    eval_concurrency: int = field(default_factory=lambda: int(_env("EVAL_CONCURRENCY", "1")))
+
 
 @cache
 def get_settings() -> Settings:

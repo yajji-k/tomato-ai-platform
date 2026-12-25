@@ -1,8 +1,8 @@
 """The whole platform in one process, for a small host: uvicorn tomato.allinone:app --port 8080
 
-Applies migrations, serves the gateway, the control plane and the refund agent on one port, and
-stores traces. The agent still calls the gateway over HTTP, so GATEWAY_URL and CONTROL_URL must be
-this server's own address.
+Applies migrations, loads the seed prompts, serves the gateway, the control plane and the refund
+agent on one port, stores traces and runs evals. The agent and the eval runner still call the
+gateway over HTTP, so GATEWAY_URL and CONTROL_URL must be this server's own address.
 """
 
 import asyncio
@@ -15,25 +15,30 @@ from tomato.common.db import create_pool
 from tomato.common.migrate import migrate
 from tomato.common.redis import create_blocking_redis
 from tomato.control.app import app as control
+from tomato.control.seed import DIRECTORY, seed
 from tomato.gateway.app import app as gateway
-from tomato.worker import traces
+from tomato.worker import evals, traces
 
 
 @asynccontextmanager
 async def _everything():
     await migrate()
     stop = asyncio.Event()
-    pool, redis = await create_pool(max_size=2), create_blocking_redis()
+    pool, redis = await create_pool(max_size=4), create_blocking_redis()
     try:
+        await seed(pool, DIRECTORY)
         async with (
             control.router.lifespan_context(control),
             gateway.router.lifespan_context(gateway),
             agent.router.lifespan_context(agent),
         ):
-            worker = asyncio.create_task(traces.run(pool, redis, stop))
+            workers = [
+                asyncio.create_task(traces.run(pool, redis, stop)),
+                asyncio.create_task(evals.run(pool, stop)),
+            ]
             yield
             stop.set()
-            await worker
+            await asyncio.gather(*workers)
     finally:
         await redis.aclose()
         await pool.close()
