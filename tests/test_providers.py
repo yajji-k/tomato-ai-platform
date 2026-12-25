@@ -45,6 +45,9 @@ def test_thought_signatures_go_to_gemini_only():
 
     assert sent(gemini, history) == signed
     assert sent(other, history) == CALL
+    plain = [*ASK, {"role": "assistant", "content": "x", "extra_content": {"google": {}}}]
+    body = build_body(other, model, {"messages": plain}, False)
+    assert body["messages"][1] == {"role": "assistant", "content": "x"}
     unsigned = [*ASK, {"role": "assistant", "tool_calls": [CALL]}]
     assert sent(gemini, unsigned)["extra_content"] == GEMINI_NO_SIGNATURE
 

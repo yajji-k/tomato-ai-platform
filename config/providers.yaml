@@ -26,14 +26,15 @@ providers:
     enabled_by: GEMINI_API_KEY
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     api_key_env: GEMINI_API_KEY
-    timeout_s: 60
+    timeout_s: 30                    # one real call in 13 hung, so don't wait a full minute
     first_token_s: 20
     params: [temperature, top_p, max_tokens, stop, response_format, tools, tool_choice,
              reasoning_effort]
     keep_extra_content: true         # Gemini 3 needs its thought signatures sent back
     models:
-      gemini-2.5-flash-lite:
-        {input_usd: 0.10, output_usd: 0.40, quality: 70, ttft_ms: 400, tps: 250, context: 1048576, vision: true}
+      # gemini-2.5-flash-lite is cheaper, but Google refuses it to keys made since it was retired.
+      gemini-3.1-flash-lite:
+        {input_usd: 0.25, output_usd: 1.50, quality: 74, ttft_ms: 500, tps: 250, context: 1048576, vision: true}
       gemini-3.5-flash-lite:
         {input_usd: 0.30, output_usd: 2.50, quality: 82, ttft_ms: 600, tps: 250, context: 1048576, vision: true, reasoning: true}
 

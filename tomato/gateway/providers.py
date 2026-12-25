@@ -73,6 +73,8 @@ def build_body(provider: Provider, model: Model, request: dict, stream: bool) ->
     for m in messages:
         if m.get("role") == "developer":
             m["role"] = "system"
+        if not provider.keep_extra_content:
+            m.pop("extra_content", None)  # Gemini signs plain answers too
         for call in m.get("tool_calls") or []:
             if not provider.keep_extra_content:
                 call.pop("extra_content", None)

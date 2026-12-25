@@ -45,7 +45,7 @@ How `model` is read, in order:
 
 1. The name of one of the team's routes: that route's policy and models.
 2. `cheapest`, `fastest` or `best`: that policy over all models.
-3. A known model (`gemini-2.5-flash-lite` or `gemini/gemini-2.5-flash-lite`): that model first, the rest as fallbacks.
+3. A known model (`gemini-3.5-flash-lite` or `gemini/gemini-3.5-flash-lite`): that model first, the rest as fallbacks.
 4. Anything else, such as `auto`: the team's policy.
 
 Request headers:
