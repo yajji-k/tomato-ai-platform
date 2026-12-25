@@ -1,6 +1,8 @@
 """The whole platform in one process, for a small host: uvicorn tomato.allinone:app --port 8080
 
-Applies migrations, serves the gateway and the control plane on one port, and stores traces.
+Applies migrations, serves the gateway, the control plane and the refund agent on one port, and
+stores traces. The agent still calls the gateway over HTTP, so GATEWAY_URL and CONTROL_URL must be
+this server's own address.
 """
 
 import asyncio
@@ -8,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from starlette.types import Receive, Scope, Send
 
+from agent.app import app as agent
 from tomato.common.db import create_pool
 from tomato.common.migrate import migrate
 from tomato.common.redis import create_blocking_redis
@@ -25,6 +28,7 @@ async def _everything():
         async with (
             control.router.lifespan_context(control),
             gateway.router.lifespan_context(gateway),
+            agent.router.lifespan_context(agent),
         ):
             worker = asyncio.create_task(traces.run(pool, redis, stop))
             yield
@@ -52,5 +56,10 @@ async def app(scope: Scope, receive: Receive, send: Send) -> None:
         await _lifespan(receive, send)
         return
     path = scope.get("path", "")
-    target = gateway if path.startswith("/v1/") or path in ("/healthz", "/readyz") else control
+    if path.startswith("/v1/") or path in ("/healthz", "/readyz"):
+        target = gateway
+    elif path == "/agent" or path.startswith("/agent/"):
+        target = agent
+    else:
+        target = control
     await target(scope, receive, send)

@@ -6,15 +6,15 @@ Every part of the platform builds on this file. Change it in the same commit as 
 
 | Service | Module | Port | Owns |
 |---|---|---|---|
-| Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, everything else to the control plane |
+| Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, `/agent*` to the refund agent, everything else to the control plane |
 | Gateway (data plane) | `tomato.gateway.app` | 8000 | The hot path: auth, limits, guardrails, cache, routing, provider calls |
 | Control plane | `tomato.control.app` | 8001 | Teams, keys, budgets, routes, test hooks, prompt registry, admin UI and dashboard |
 | Trace worker | `tomato.worker.traces` | none | Moves trace events from Redis to Postgres |
 | Eval runner | `tomato.worker.evals` | none | Background eval runs. Calls models only through the gateway |
-| Refund agent | `agent/` | 8002 | Reference app. Calls models only through the gateway |
+| Refund agent | `agent/` | 8002 | Reference app, all under `/agent`. Calls models only through the gateway |
 | Mock LLM | `tomato.mockllm.app` | 9100 | Fake providers for tests. Never enabled in production |
 
-`tomato.allinone` serves the gateway and control plane and runs the trace worker in one process, for a small host.
+`tomato.allinone` serves the gateway, control plane and refund agent and runs the trace worker in one process, for a small host.
 Python 3.12+, FastAPI, asyncpg (no ORM), Postgres 16 with pgvector, Redis 7. Settings are environment variables, listed in `.env.example` and read only in `tomato/common/settings.py`.
 
 **Where the hot path ends:** when the last byte is sent. Before that the gateway touches only its own memory, Redis, the provider, and Postgres on a key-cache miss or a semantic cache lookup. Traces go to an in-memory queue, then the Redis stream, then Postgres.
@@ -33,7 +33,7 @@ Planned tables, owned by the prompts and evals work:
 - `prompt_labels(prompt_id, label, version, updated_at, primary key(prompt_id, label))`. Promotion moves the label `production`
 - `eval_datasets`, `eval_cases(dataset_id, variables jsonb, expected jsonb)`, `eval_runs`, `eval_results(run_id, case_id, prompt_version, model, passed, score, latency_ms, cost_micro_inr, trace_id)`
 
-The refund agent keeps its mock orders in the Postgres schema `shop`.
+The refund agent keeps its mock orders, refunds and chats in the Postgres schema `shop`. It reads the `production` version of the prompt `refund-agent`, and its seed prompts and eval cases are in `agent/seed/`.
 
 **Money** is an integer number of micro-rupees (`*_micro_inr`, 1 ₹ = 1,000,000). APIs show rupees as `*_inr` decimals.
 

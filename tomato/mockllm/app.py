@@ -3,7 +3,8 @@
 /{provider}/v1/chat/completions answers predictably. A test steers it in two ways:
 
 - POST /{provider}/control with {"fail": 503, "times": 2, "retry_after": 1, "delay_s": 0,
-  "cut_after": 3, "omit_usage": true} changes how that provider behaves.
+  "cut_after": 3, "omit_usage": true} changes how that provider behaves. {"script": [...]} is a
+  list of assistant messages to answer with, in order, for a whole conversation.
 - Words in the last message pick the answer: `json-bad-once`, `json-bad-always`, `use-tool`,
   `long`. Anything else is echoed back.
 
@@ -103,7 +104,11 @@ async def chat(provider: str, request: Request):
         error = {"error": {"message": f"{provider} is failing on request"}}
         return JSONResponse(error, c["fail"], headers)
 
-    text, tool_calls = _answer(body)
+    if c.get("script"):
+        scripted = c["script"].pop(0)
+        text, tool_calls = scripted.get("content"), scripted.get("tool_calls")
+    else:
+        text, tool_calls = _answer(body)
     prompt = sum(_tokens(_text(m)) for m in body["messages"])
     completion = _tokens(text or "tool call")
     usage = {

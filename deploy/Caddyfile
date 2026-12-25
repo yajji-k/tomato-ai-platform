@@ -9,6 +9,11 @@
 			flush_interval -1
 		}
 	}
+	handle /agent* {
+		reverse_proxy agent:8002 {
+			flush_interval -1
+		}
+	}
 	handle {
 		reverse_proxy control:8001
 	}

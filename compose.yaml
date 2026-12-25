@@ -56,6 +56,15 @@ services:
   traces:
     <<: *app
     command: [python, -m, tomato.worker.traces]
+  agent:
+    <<: *app
+    command: [uvicorn, agent.app:app, --host, 0.0.0.0, --port, "8002"]
+    environment:
+      <<: *env
+      AGENT_API_KEY: ${AGENT_API_KEY:-}
+      AGENT_MODEL: ${AGENT_MODEL:-auto}
+      GATEWAY_URL: http://gateway:8000
+      CONTROL_URL: http://control:8001
   mockllm:
     <<: *app
     profiles: [mock]
@@ -64,7 +73,7 @@ services:
     image: caddy:2-alpine
     ports: ["127.0.0.1:8080:8080"]
     volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro]
-    depends_on: [gateway, control]
+    depends_on: [gateway, control, agent]
 
 volumes:
   pgdata:
