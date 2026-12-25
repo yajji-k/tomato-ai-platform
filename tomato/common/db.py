@@ -4,6 +4,9 @@ import asyncpg
 
 from .settings import get_settings
 
+# What a query raises when Postgres is down, restarting or too slow.
+DB_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError)
+
 
 async def _setup(conn: asyncpg.Connection) -> None:
     for name in ("json", "jsonb"):
@@ -17,4 +20,5 @@ async def create_pool(max_size: int = 10, min_size: int = 1) -> asyncpg.Pool:
         max_size=max_size,
         init=_setup,
         command_timeout=10,
+        timeout=5,  # to connect
     )

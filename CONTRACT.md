@@ -71,7 +71,9 @@ Errors use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`:
 | 422 | `schema_validation_failed` | Output failed the JSON schema after one repair |
 | 429 | `rate_limit_exceeded` | Per-key requests per minute. Has `Retry-After` |
 | 429 | `budget_exceeded` | The team's ₹ or token budget is used up |
+| 500 | `internal_error` | A fault in the gateway |
 | 503 | `all_providers_failed` | Every candidate failed |
+| 503 | `key_check_unavailable` | Postgres is down and this gateway has not seen the key lately. Has `Retry-After` |
 
 Use any OpenAI SDK with `base_url=<edge>/v1`.
 

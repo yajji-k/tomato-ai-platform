@@ -1,42 +1,21 @@
 import asyncio
 from uuid import UUID
 
+import cache_pairs
 import pytest
 from support import sse_chunks
 
 from tomato.common.db import create_pool
 from tomato.common.redis import create_redis
 from tomato.common.settings import get_settings
-from tomato.gateway.cache import SemanticCache, prepare, safe_match
+from tomato.gateway.cache import SemanticCache, prepare
 from tomato.gateway.embeddings import Embedder
+from tomato.gateway.meaning import essence, same_question
 from tomato.gateway.teams import TeamStore
 
 THRESHOLD = 0.87
 
-SAME = [
-    ("How do I reset my password?", "What are the steps to reset my password?"),
-    ("What is the capital of France?", "Tell me the capital of France"),
-    ("What is the capital of France?", "What's France's capital city?"),
-    ("What is a semantic cache?", "Explain what a semantic cache is"),
-    ("How can I cancel my order?", "I want to cancel my order, how do I do that?"),
-    ("Explain how photosynthesis works", "How does photosynthesis work?"),
-    ("What is your refund policy?", "Can you explain the refund policy?"),
-    ("Who wrote Hamlet?", "Who is the author of Hamlet?"),
-]
-DIFFERENT = [
-    ("Convert 10 USD to INR", "Convert 100 USD to INR"),
-    ("Convert USD to INR", "Convert INR to USD"),
-    ("Can I cancel my order?", "Can I not cancel my order?"),
-    ("When was Gandhi born?", "Where was Gandhi born?"),
-    ("Sort a list in python ascending", "Sort a list in python descending"),
-    ("Does Tomato deliver in Delhi?", "Does Tomato deliver in Mumbai?"),
-    ("Did India beat Australia?", "Did Australia beat India?"),
-    ("did india beat australia", "did australia beat india"),
-    ("What is the capital of France?", "What is the capital of Germany?"),
-    ("Refund for a damaged item", "Refund for a missing item"),
-    ("Where is order TMT-1001?", "Where is order TMT-1002?"),
-    ("Translate good morning to Hindi", "Translate good morning to Tamil"),
-]
+SAME = cache_pairs.TUNING_SAME
 
 
 @pytest.fixture(scope="module")
@@ -47,13 +26,32 @@ def embedder():
     return e
 
 
-async def test_rewordings_match_and_near_misses_do_not(embedder):
+async def test_known_rewordings_match(embedder):
+    close = [await embedder.similarity(a, b) >= THRESHOLD for a, b in SAME]
+    assert sum(close) >= 12
     for a, b in SAME:
-        assert await embedder.similarity(a, b) >= THRESHOLD, (a, b)
-        assert safe_match(a, b), (a, b)
-    for a, b in DIFFERENT:
-        served = await embedder.similarity(a, b) >= THRESHOLD and safe_match(a, b)
-        assert not served, (a, b)
+        assert same_question(a, b), (a, b)
+
+
+@pytest.mark.parametrize("name", ["TUNING", "HELD_OUT", "FINAL"])
+def test_near_misses_never_match(name):
+    """Whatever the threshold, because teams can set it to 0."""
+    for a, b in getattr(cache_pairs, f"{name}_DIFFERENT"):
+        assert not same_question(a, b), (a, b)
+        assert not same_question(b, a), (b, a)
+
+
+@pytest.mark.parametrize(("name", "at_least"), [("HELD_OUT", 24), ("FINAL", 21)])
+async def test_unseen_rewordings_still_hit(embedder, name, at_least):
+    pairs = getattr(cache_pairs, f"{name}_SAME")
+    hits = [same_question(a, b) and await embedder.similarity(a, b) >= THRESHOLD for a, b in pairs]
+    assert sum(hits) >= at_least
+
+
+def test_texts_without_meaning_or_too_long_match_nothing():
+    assert not same_question("What is it?", "What is this?")
+    assert not same_question("?", "?")
+    assert essence("word " * 1000) == ()
 
 
 async def ask_until_stored(gateway, key, text, **body):
@@ -117,6 +115,43 @@ async def test_some_requests_are_never_cached(gateway, new_team, text, body):
     for _ in range(2):
         r = await ask_until_stored(gateway, key, text, **body)
         assert r.headers["x-tomato-cache"] == "bypass"
+
+
+async def test_a_near_miss_gets_its_own_answer(gateway, new_team):
+    key = await new_team()
+    await ask_until_stored(gateway, key, "Is chocolate safe for dogs?")
+    r = await gateway.chat(key, "Is chocolate safe for cats?")
+    assert r.headers["x-tomato-cache"] == "miss"
+    assert "cats" in r.json()["choices"][0]["message"]["content"]
+
+
+async def test_changing_a_route_leaves_its_old_answers_behind(gateway, control, admin_team):
+    team_id, key = await admin_team()
+    small, large = "alpha-small", "alpha-large"
+    path = f"/api/admin/teams/{team_id}/routes"
+
+    async def ask(model):
+        r = await ask_until_stored(gateway, key, "How do I reset my password?", model=model)
+        return r.headers["x-tomato-cache"]
+
+    async def put(name, **route):
+        assert (await control.put(f"{path}/{name}", json=route)).status_code == 200
+        await asyncio.sleep(0.1)
+
+    first = {"policy": "cheapest", "models": [small]}
+    await put("help", **first)
+    await put("other", **first)
+    assert [await ask("help"), await ask("help"), await ask("other")] == ["miss", "hit", "miss"]
+    await put("help", policy="cheapest", models=[large])
+    assert [await ask("help"), await ask("help")] == ["miss", "hit"]
+    await put("help", policy="best", models=[large])
+    assert await ask("help") == "miss"
+    assert await ask("other") == "hit"  # the team's other routes keep theirs
+    await put("help", **first)
+    assert await ask("help") == "hit"  # the same route as at first, so its answers fit again
+    await control.delete(f"{path}/help")
+    await asyncio.sleep(0.1)
+    assert await ask("help") == "miss"
 
 
 async def test_ttl_threshold_flush_and_off(gateway, control, admin_team):

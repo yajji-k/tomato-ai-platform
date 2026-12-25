@@ -29,3 +29,7 @@ class GatewayError(Exception):
 
 def bad_request(message: str, param: str | None = None) -> GatewayError:
     return GatewayError(400, "invalid_request", message, param=param)
+
+
+def internal_error() -> GatewayError:
+    return GatewayError(500, "internal_error", "Internal error", "server_error")

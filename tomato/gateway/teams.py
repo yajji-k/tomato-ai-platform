@@ -8,13 +8,22 @@ from dataclasses import dataclass, field
 import asyncpg
 import redis.asyncio as aioredis
 
+from tomato.common.db import DB_ERRORS
 from tomato.common.keys import hash_key
+from tomato.common.settings import get_settings
 
 log = logging.getLogger("tomato.gateway")
 
 CONFIG_CHANNEL = "tomato:config"
-MAX_AGE_S = 10  # upper bound on stale settings if a change notice is lost
+MAX_AGE_S = 10  # upper bound on stale settings if a change notice is lost, while Postgres works
 RENEW_AGE_S = 5  # from here on a key in use is read again in the background
+RENEW_WAIT_S = 1  # a request with a known key waits this long for Postgres before it goes on
+READ_WAIT_S = 5  # and one with an unknown key this long before it fails
+RETRY_S = 1  # how often Postgres is tried while it is down
+
+
+class TeamsUnavailable(Exception):
+    """Postgres can't be reached, and this key isn't in memory."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +69,8 @@ class TeamStore:
         self.pool = pool
         self._by_hash: dict[str, tuple[float, Team]] = {}  # when it was read, and what
         self._loading: dict[str, asyncio.Task] = {}
+        self._down = False  # whether the last read failed
+        self._retry_at = 0.0
 
     async def by_key(self, key: str) -> Team | None:
         key_hash = hash_key(key)
@@ -69,8 +80,26 @@ class TeamStore:
             if age > RENEW_AGE_S:
                 self._read(key_hash)
             return team
-        # Shielded, because one caller leaving must not fail the others.
-        return await asyncio.shield(self._read(key_hash))
+        # Nothing can be changed while Postgres is down, so what was last read is still right. If
+        # only this gateway is cut off, a change notice removes the entry, so a revoked key stops.
+        usable = team is not None and age < MAX_AGE_S + get_settings().key_grace_s
+        if usable and self._down:
+            if time.monotonic() >= self._retry_at:
+                self._retry_at = time.monotonic() + RETRY_S
+                self._read(key_hash)
+            return team
+        try:
+            # Shielded, because one caller leaving must not fail the others.
+            async with asyncio.timeout(RENEW_WAIT_S if usable else READ_WAIT_S):
+                return await asyncio.shield(self._read(key_hash))
+        except DB_ERRORS as e:
+            if not self._down:
+                log.error("Postgres unavailable, using the keys in memory: %s", type(e).__name__)
+            self._down = True
+            # A change notice may have arrived during the wait.
+            if usable and key_hash in self._by_hash:
+                return team
+            raise TeamsUnavailable from e
 
     def _read(self, key_hash: str) -> asyncio.Task:
         """Requests that need the same key at the same time share one query."""
@@ -79,6 +108,8 @@ class TeamStore:
         started = time.monotonic()
 
         def keep(task: asyncio.Task) -> None:
+            if not task.cancelled():
+                self._down = isinstance(task.exception(), DB_ERRORS)
             if self._loading.get(key_hash) is not task:
                 return  # the settings changed meanwhile, so this may be the old version
             del self._loading[key_hash]

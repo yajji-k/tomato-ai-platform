@@ -5,8 +5,8 @@ A cached answer is served only when all of these hold:
 1. Same team, and exactly the same everything except the last user message: earlier messages,
    system prompt, model or policy, sampling settings and output format.
 2. The last user message is the same, or its embedding is close enough (the team's threshold).
-3. The two messages agree on what embeddings are bad at: numbers, names, negation, opposites, and
-   which question is asked. "Convert USD to INR" and "Convert INR to USD" score 0.985.
+3. The two messages ask the same question word by word, apart from filler and known synonyms. See
+   meaning.py for why the embedding alone is not enough.
 
 Requests with tools, personal data or words such as "today" are never cached.
 """
@@ -27,9 +27,11 @@ import numpy as np
 import orjson
 import redis.asyncio as aioredis
 
+from tomato.common.db import DB_ERRORS
 from tomato.common.settings import get_settings
 
 from .embeddings import DIMENSIONS, Embedder, to_pgvector
+from .meaning import same_question
 from .teams import Team
 
 log = logging.getLogger("tomato.gateway")
@@ -47,82 +49,6 @@ _TIME_BOUND = re.compile(
     r"this (week|month|year)|what time|weather)\b|आज|अभी|कल|ताज़ा",
     re.I,
 )
-_NEGATION = re.compile(r"\b(not|no|never|without|except|cannot|isn|aren|don|doesn|didn|can|won|"
-                       r"shouldn|couldn|wouldn|wasn|weren)(?:'|’)t\b|\b(not|no|never|without|except|"
-                       r"cannot|non|nor|neither)\b", re.I)  # fmt: skip
-_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
-_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
-_QUESTION = {
-    "who": "who", "whom": "who", "whose": "who", "when": "when", "where": "where", "why": "why",
-}  # fmt: skip
-_OPPOSITES = [
-    {"enable", "disable"}, {"ascending", "descending"}, {"increase", "decrease"},
-    {"buy", "sell"}, {"open", "close"}, {"start", "stop"}, {"add", "remove"},
-    {"before", "after"}, {"min", "max"}, {"minimum", "maximum"}, {"largest", "smallest"},
-    {"biggest", "smallest"}, {"highest", "lowest"}, {"best", "worst"}, {"most", "least"},
-    {"more", "less"}, {"first", "last"}, {"oldest", "newest"}, {"pros", "cons"},
-    {"advantages", "disadvantages"}, {"benefits", "risks"}, {"encrypt", "decrypt"},
-    {"encode", "decode"}, {"import", "export"}, {"upload", "download"}, {"login", "logout"},
-    {"damaged", "missing"}, {"late", "early"}, {"hot", "cold"}, {"safe", "unsafe"},
-    {"legal", "illegal"}, {"valid", "invalid"}, {"possible", "impossible"}, {"allow", "block"},
-    {"with", "without"}, {"cancel", "place"}, {"credit", "debit"}, {"old", "new"},
-    {"love", "hate"}, {"male", "female"}, {"import", "export"}, {"push", "pull"},
-    {"boiling", "freezing"}, {"boiling", "melting"}, {"gain", "lose"}, {"true", "false"},
-]  # fmt: skip
-_STOP = set(
-    "a an the of to in on for is are was were be do does did can could would should i me my you "
-    "your we our it its this that how what which please tell explain give show s and or with "
-    "about want need get".split()
-)
-
-
-def _names(text: str) -> list[str]:
-    """Capitalised words that don't start a sentence, and codes such as USD or TMT-1001."""
-    names = []
-    for m in re.finditer(r"[A-Za-z][\w\-]*", text):
-        word = m[0]
-        starts_sentence = not re.search(r"[^\s\"'(]", text[: m.start()]) or re.search(
-            r"[.!?:]\s*$|\n\s*$", text[: m.start()]
-        )
-        is_code = len(word) > 1 and (word.isupper() or re.search(r"[A-Za-z].*\d", word))
-        if word != "I" and (is_code or (word[0].isupper() and not starts_sentence)):
-            names.append(word.casefold())
-    return names
-
-
-def safe_match(a: str, b: str) -> bool:
-    """Whether two similar messages also agree on the details that change the answer."""
-    if sorted(_NUMBER.findall(a)) != sorted(_NUMBER.findall(b)):
-        return False
-    if bool(_NEGATION.search(a)) != bool(_NEGATION.search(b)):
-        return False
-
-    list_a = [w.casefold() for w in _WORD.findall(a)]
-    list_b = [w.casefold() for w in _WORD.findall(b)]
-    words_a, words_b = set(list_a), set(list_b)
-    ask_a = {_QUESTION[w] for w in words_a if w in _QUESTION}
-    ask_b = {_QUESTION[w] for w in words_b if w in _QUESTION}
-    if ask_a and ask_b and ask_a != ask_b:
-        return False
-    for pair in _OPPOSITES:
-        if (
-            len(pair & words_a) == 1
-            and len(pair & words_b) == 1
-            and pair & words_a != pair & words_b
-        ):
-            return False
-
-    names_a, names_b = _names(a), _names(b)
-    low_a, low_b = a.casefold(), b.casefold()
-    if any(n not in low_b for n in names_a) or any(n not in low_a for n in names_b):
-        return False
-    # The same names or words in another order can swap who does what to whom.
-    shared = [n for n in names_a if n in names_b]
-    if len(set(shared)) > 1 and shared != [n for n in names_b if n in names_a]:
-        return False
-    core_a = [w for w in list_a if w not in _STOP]
-    core_b = [w for w in list_b if w not in _STOP]
-    return core_a == core_b or sorted(core_a) != sorted(core_b)
 
 
 @dataclass
@@ -169,10 +95,14 @@ def prepare(team: Team, request: dict, has_pii: bool, variant: str = "") -> Look
     if (request.get("n") or 1) != 1 or request.get("logprobs") or _TIME_BOUND.search(text):
         return None
     settings = {k: v for k, v in request.items() if k not in _IGNORED and v is not None}
+    # A route is part of the context, so that changing it leaves its old answers behind.
+    route = team.routes.get(request["model"])
     context = _hash(
         orjson.dumps(settings, option=orjson.OPT_SORT_KEYS),
         orjson.dumps(request["messages"][:-1], option=orjson.OPT_SORT_KEYS),
-        orjson.dumps([team.policy, team.cache_epoch, variant]),
+        orjson.dumps(
+            [team.policy, route and [route.policy, route.models], team.cache_epoch, variant]
+        ),
     )
     return Lookup(text, context, _exact_key(team, context, text))
 
@@ -268,7 +198,7 @@ class SemanticCache:
             hit = found is not None
             self._count_soon(team, "hit" if hit else "miss")
             return hit
-        except (aioredis.RedisError, asyncpg.PostgresError, OSError, TimeoutError) as e:
+        except (aioredis.RedisError, *DB_ERRORS) as e:
             log.warning("cache lookup failed: %s", type(e).__name__)
             return False
 
@@ -309,7 +239,7 @@ class SemanticCache:
         for row_id, query, similarity in recent.closest(vector, 5):
             if similarity < team.cache_threshold:
                 break
-            if safe_match(lookup.query, query):
+            if same_question(lookup.query, query):
                 if stored := await self._answer_to(team, lookup, row_id, query):
                     return {**stored, "similarity": similarity}
         return None
@@ -361,7 +291,7 @@ class SemanticCache:
                 key = self._context(team, lookup)
                 await self.redis.incr(key)
                 await self.redis.expire(key, team.cache_ttl_s)
-        except (aioredis.RedisError, asyncpg.PostgresError, OSError, TimeoutError) as e:
+        except (aioredis.RedisError, *DB_ERRORS) as e:
             log.warning("cache store failed: %s", type(e).__name__)
 
     async def purge_expired(self) -> None:
