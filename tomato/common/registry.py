@@ -48,6 +48,7 @@ class Provider:
     first_token_s: float = 20
     keep_extra_content: bool = False
     schema_with_tools: bool = True
+    reasoning_effort: str = "low"  # for reasoning models, when the request does not say
     discover: str | None = None
     model_defaults: dict = field(default_factory=dict)
     models: dict[str, Model] = field(default_factory=dict)
@@ -101,6 +102,7 @@ class Registry:
                 first_token_s=c.get("first_token_s", 20),
                 keep_extra_content=c.get("keep_extra_content", False),
                 schema_with_tools=c.get("schema_with_tools", True),
+                reasoning_effort=c.get("reasoning_effort", "low"),
                 discover=None if listed else c.get("discover"),
                 model_defaults=defaults,
                 models=models,

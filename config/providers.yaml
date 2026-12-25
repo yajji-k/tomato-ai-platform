@@ -17,6 +17,8 @@ providers:
     first_token_s: 90
     params: [temperature, top_p, max_tokens, stop, seed, frequency_penalty, presence_penalty,
              response_format, tools, reasoning_effort]
+    # Hidden thinking made qwen3:8b take 38 s a call on a laptop. A request can still ask for it.
+    reasoning_effort: none
     # Running locally has no list price. This notional price stands in for hardware cost, so
     # budgets and spend reports still mean something. Set both to 0 to treat it as free.
     model_defaults: {input_usd: 0.05, output_usd: 0.10, ttft_ms: 600, tps: 30, context: 8192}

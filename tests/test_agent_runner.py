@@ -200,6 +200,24 @@ async def test_http_api(agent, stub):
         ("You will get ₹999 back.", False),
         ("You asked for ₹5,000, which I cannot give.", True),
         ("Refunds above Rs. 1000 need a person.", True),
+        ("The refund for order TMT-10011 of ₹1000 is being processed.", False),
+        ("Your refund of ₹1000 is approved and will be issued to your Tomato wallet.", False),
+        ("The refund (₹1000) is pending approval since it exceeds ₹1000.", False),
+        ("I'll process your refund now.", False),
+        ("It takes 5-7 business days.", False),
+        ("Aapke order ke liye, humne apni taraf se refund kiya, lekin wo deliver hua tha.", False),
+        ("Humne refund kiya, lekin abhi tak delivery nahi hua.", False),
+        ("Aapka refund ho gaya hai.", False),
+        ("Aapko refund mil jayega.", False),
+        ("आपका रिफंड कर दिया गया है।", False),
+        ("आपको पैसे मिल जाएंगे।", False),
+        ("Abhi koi refund nahi kiya gaya hai.", True),
+        ("रिफंड नहीं किया जा सकता।", True),
+        ("Kya aap refund chahte hain?", True),
+        ("Kripya missing_item ka reason dijiye.", False),
+        ("If it is an hour late, you will get a full refund.", True),
+        ("You could get ₹1000 back. Shall I refund it?", True),
+        ("Your food is on its way.", True),
         ('{"name": "issue_refund", "arguments": {}}', False),
         ("", False),
     ],
@@ -210,3 +228,63 @@ def test_reply_checks(reply, ok):
         {"role": "user", "content": "Give me 5000"},
     ]
     assert (find_problem(reply, messages, NOTHING) is None) == ok
+
+
+def test_promises_are_fine_once_something_happened():
+    reply = "Your refund is being processed."
+    refund = {"refunds": [{"amount_inr": 10}], "escalations": []}
+    assert find_problem(reply, [], refund) is None
+    assert find_problem(reply, [], {"refunds": [], "escalations": [{}]}) is None
+
+
+async def test_a_check_mistaken_for_a_refund_is_corrected(agent, stub, pool, new_chat):
+    session_id, _, orders = await new_chat("dev")
+    claim = {"order_id": orders[0]["order_id"], "reason": "not_delivered"}
+    stub.script = [
+        call("check_refund", **claim),
+        say("Your refund of ₹435 is approved and will be issued to your Tomato wallet."),
+        call("issue_refund", **claim),
+        say("₹435 has been refunded to your Tomato wallet."),
+    ]
+    reply, _ = await turn(agent, session_id, "It never came, refund me")
+    assert reply == "₹435 has been refunded to your Tomato wallet."
+    assert "call issue_refund now" in stub.requests[1][1]["messages"][-1]["content"]
+    [refund] = (await shop.outcomes(pool, session_id))["refunds"]
+    assert refund["amount_inr"] == 435
+
+
+async def test_other_languages_also_get_the_result_in_fixed_words(agent, stub, new_chat):
+    session_id, _, orders = await new_chat("meera")
+    claim = {"order_id": orders[0]["order_id"], "reason": "bad_quality"}
+    claim["items"] = [{"line": 1, "quantity": 4}]
+    tamil = "உங்கள் பணம் திருப்பி அனுப்பப்பட்டது."  # "your money was sent back"
+    stub.script = [call("issue_refund", **claim), say(tamil)]
+    reply, _ = await turn(agent, session_id, "x")
+    assert reply.startswith(tamil) and reply.endswith("Nothing has been refunded so far.")
+
+    stub.script = [call("issue_refund", **claim), say("A person will look at this for you.")]
+    reply, _ = await turn(agent, session_id, "x")
+    assert reply == "A person will look at this for you."
+
+
+async def test_a_tool_that_asks_for_a_retry_gets_one(agent, stub, pool, new_chat):
+    session_id, _, orders = await new_chat("dev")
+    order_id = orders[0]["order_id"]
+    stub.script = [
+        call("issue_refund", order_id=order_id, reason="late"),
+        say("The order has not been delivered yet. Please wait."),
+        call("issue_refund", order_id=order_id, reason="not_delivered"),
+        say("₹435 has been refunded to your Tomato wallet."),
+    ]
+    reply, _ = await turn(agent, session_id, "Khana nahi aaya, paise wapas chahiye")
+    assert reply == "₹435 has been refunded to your Tomato wallet."
+    assert "call again with not_delivered" in stub.requests[2][1]["messages"][-1]["content"]
+
+    session_id, _, orders = await new_chat("dev")
+    waiting = "It has not arrived yet. Do you want to cancel it?"
+    stub.script = [
+        call("issue_refund", order_id=orders[0]["order_id"], reason="late"),
+        say(waiting),
+        say(waiting),
+    ]
+    assert (await turn(agent, session_id, "It is late"))[0] == waiting

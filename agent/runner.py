@@ -13,7 +13,7 @@ from tomato.common.money import IST
 from tomato.common.pii import redact
 
 from . import shop
-from .checks import find_problem
+from .checks import find_problem, looks_english
 from .llm import Gateway, GatewayError
 from .prompt import PromptSource
 from .tools import TOOLS, run_tool
@@ -54,6 +54,8 @@ def _plain_reply(results: list[dict]) -> str:
             )
         elif r.get("sent_to_human"):
             parts.append(r["explanation"])
+    if parts and not any(r.get("issued") for r in results):
+        parts.append("Nothing has been refunded so far.")
     if not parts and results and results[-1].get("decision") == "deny":
         parts.append(results[-1]["explanation"])
     return " ".join(dict.fromkeys(parts))
@@ -141,7 +143,7 @@ class Agent:
             now=datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M %p"),
         )
         correction: list[dict] = []  # sent to the model but not kept
-        corrected = False
+        corrected = retried = False
         for _ in range(MAX_MODEL_CALLS):
             answer = await self._gateway.chat(
                 [*system, *_recent(history), *correction],
@@ -154,7 +156,7 @@ class Agent:
             calls = (answer.message.get("tool_calls") or [])[:MAX_TOOL_CALLS]
             content = answer.message.get("content") or ""
             if calls:
-                correction = []
+                correction, corrected = [], False
                 for call in calls:
                     call["id"] = call.get("id") or f"call_{uuid.uuid4().hex[:12]}"
                 # Calls go back as received: some providers attach fields they need returned.
@@ -170,10 +172,17 @@ class Agent:
                         }
                     )
                 continue
-            outcome = await shop.outcomes(self.pool, session["id"])
-            problem = find_problem(content, [*system, *history], outcome)
+            retry = results[-1].get("retry") if results and not retried else None
+            if retry:  # small models tend to pass this question on to the customer
+                retried = True
+                problem = f"Your last tool call needs a correction before you answer. {retry}"
+            else:
+                outcome = await shop.outcomes(self.pool, session["id"])
+                problem = find_problem(content, [*system, *history], outcome)
             if problem is None:
-                return content.strip()
+                # The checks can't read every language, so say what happened in our own words too.
+                facts = "" if looks_english(content) else _plain_reply(results)
+                return "\n\n".join(filter(None, (content.strip(), facts)))
             await record({"kind": "check", "problem": problem})
             if corrected:
                 break
