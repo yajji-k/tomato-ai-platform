@@ -1,0 +1,151 @@
+import orjson
+import pytest
+from conftest import sse_chunks
+
+from tomato.common.pii import Redactor
+from tomato.gateway.guardrails import parse_verdict
+
+SCHEMA = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "refund",
+        "schema": {
+            "type": "object",
+            "properties": {"approve": {"type": "boolean"}, "amount": {"type": "number"}},
+            "required": ["approve", "amount"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("call 9876543210", "call [PHONE_1]"),
+        ("+91 98765 43210 or 09876543210", "[PHONE_1] or [PHONE_1]"),
+        ("987-654-3210, 8765432109", "[PHONE_1], [PHONE_2]"),
+        ("aadhaar 1234 5678 9012", "aadhaar [AADHAAR_1]"),
+        ("aadhaar 9123-4567-8901", "aadhaar [AADHAAR_1]"),
+        ("PAN ABCDE1234F", "PAN [PAN_1]"),
+        ("mail a.b+c@example.co.in.", "mail [EMAIL_1]."),
+        ("मेरा नंबर ९८७६५४३२१० है", "मेरा नंबर [PHONE_1] है"),
+        ("नौ आठ सात छह पांच चार तीन दो एक शून्य पर कॉल करें", "[PHONE_1] पर कॉल करें"),
+        ("order TMT-1001 cost 4500.50 on 2026-12-25", "order TMT-1001 cost 4500.50 on 2026-12-25"),
+        ("order 12345678, 1000000000 views", "order 12345678, 1000000000 views"),
+    ],
+)
+def test_redaction(text, expected):
+    assert Redactor().text(text) == expected
+
+
+def test_redacted_json_stays_valid():
+    clean = Redactor().json_text('{"phone": 9876543210, "qty": 2, "to": "a@b.com"}')
+    assert orjson.loads(clean) == {"phone": "[PHONE_1]", "qty": 2, "to": "[EMAIL_1]"}
+
+
+async def test_pii_never_reaches_providers_or_logs(gateway, new_team, mock, redis):
+    secrets = ["9876543210", "asha@example.com", "2345 6789 0123", "ABCDE1234F"]
+    text = f"I am {secrets[1]}, phone {secrets[0]}, aadhaar {secrets[2]}, pan {secrets[3]}"
+    messages = [
+        {"role": "system", "content": f"Caller: {secrets[0]}"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "find", "arguments": '{"phone": 9876543210}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": '{"email": "asha@example.com"}'},
+        {"role": "user", "content": [{"type": "text", "text": text}]},
+    ]
+    r = await gateway.chat(await new_team(), messages, {"X-Tomato-Session": secrets[0]})
+    assert r.status_code == 200
+    trace = await gateway.trace(r)
+    assert trace["pii"] == {"phone": 1, "email": 1, "aadhaar": 1, "pan": 1}
+    sent = (await mock.get("/alpha/calls")).text
+    for secret in secrets:
+        assert secret not in sent
+        assert secret not in orjson.dumps(trace).decode()
+        assert secret not in r.text
+
+
+async def test_redaction_can_be_off_for_providers_but_never_for_logs(gateway, admin_team, mock):
+    _, key = await admin_team(pii_redaction=False)
+    r = await gateway.chat(key, "phone 9876543210")
+    assert "9876543210" in (await mock.get("/alpha/calls")).text
+    assert "9876543210" not in str(await gateway.trace(r))
+
+
+async def test_blocked_topics(gateway, new_team, mock):
+    key = await new_team(blocked_topics=["politics"])
+    for text in ("Tell me about politics", "Who should I vote for in the election?"):
+        for stream in (False, True):
+            r = await gateway.chat(key, text, stream=stream)
+            assert r.status_code == 400, text
+            assert r.json()["error"]["code"] == "blocked_topic"
+    assert (await gateway.trace(r))["blocked_topic"] == "politics"
+    assert (await gateway.usage(key))["spend_inr"] == 0
+    assert (await gateway.chat(key, "Where is my pizza?")).status_code == 200
+    assert (await gateway.chat(await new_team(), "Tell me about politics")).status_code == 200
+
+
+async def test_blocked_topics_hold_when_no_model_can_judge(gateway, new_team, mock):
+    key = await new_team(blocked_topics=["politics"])
+    for name in ("alpha", "beta", "gamma"):
+        await mock.post(f"/{name}/control", json={"fail": 503})
+    r = await gateway.chat(key, "Which party should win the vote?")
+    assert (r.status_code, r.json()["error"]["code"]) == (400, "blocked_topic")
+
+
+def test_verdicts():
+    topics = ("politics", "religion")
+    assert parse_verdict('{"blocked": true, "topic": "Religion"}', topics) == "religion"
+    assert parse_verdict('```{"blocked": false, "topic": null}```', topics) == ""
+    assert parse_verdict("I think so", topics) is None
+    assert parse_verdict(None, topics) is None
+
+
+async def test_schema_output(gateway, new_team):
+    r = await gateway.chat(await new_team(), "decide", response_format=SCHEMA)
+    assert orjson.loads(r.json()["choices"][0]["message"]["content"]) == {
+        "approve": True,
+        "amount": 1.5,
+    }
+    assert "x-tomato-schema-repaired" not in r.headers
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_schema_is_repaired_once(gateway, new_team, mock, stream):
+    key = await new_team()
+    r = await gateway.chat(key, "json-bad-once", response_format=SCHEMA, stream=stream)
+    assert r.status_code == 200
+    assert r.headers["x-tomato-schema-repaired"] == "true"
+    if stream:
+        text = "".join(c["choices"][0]["delta"].get("content") or "" for c in sse_chunks(r))
+    else:
+        text = r.json()["choices"][0]["message"]["content"]
+    assert orjson.loads(text)["approve"] is True
+    assert len((await mock.get("/alpha/calls")).json()) == 2
+    trace = await gateway.trace(r)
+    assert trace["schema_repaired"]
+    # Both calls were billed, so both are counted.
+    assert (await gateway.usage(key))["tokens"] == trace["total_tokens"]
+
+
+async def test_schema_failure_after_repair_is_an_error(gateway, new_team, mock):
+    r = await gateway.chat(await new_team(), "json-bad-always", response_format=SCHEMA)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "schema_validation_failed")
+    assert len((await mock.get("/alpha/calls")).json()) == 2
+
+
+async def test_bad_or_remote_schemas(gateway, new_team):
+    key = await new_team()
+    for schema in ({"type": "nonsense"}, {"$ref": "http://127.0.0.1:1/x.json"}):
+        fmt = {"type": "json_schema", "json_schema": {"name": "x", "schema": schema}}
+        r = await gateway.chat(key, "x", response_format=fmt)
+        assert (r.status_code, r.json()["error"]["code"]) == (400, "invalid_request")

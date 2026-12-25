@@ -1,0 +1,78 @@
+# docker compose up --build   →  http://localhost:8080
+# Add `--profile mock` for fake providers, with PROVIDERS_FILE=config/providers.mock.yaml.
+
+x-app: &app
+  build: {context: ., dockerfile: deploy/Dockerfile}
+  image: tomato-ai-platform
+  restart: unless-stopped
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  environment: &env
+    DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+    REDIS_URL: redis://redis:6379/0
+    ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+    EVAL_HOOKS_ENABLED: ${EVAL_HOOKS_ENABLED:-false}
+    PROVIDERS_FILE: ${PROVIDERS_FILE:-config/providers.yaml}
+    # Ollama on this computer. Set it to another address, or change it in .env.
+    OLLAMA_BASE_URL: ${DOCKER_OLLAMA_BASE_URL-http://host.docker.internal:11434/v1}
+    OLLAMA_MODELS: ${OLLAMA_MODELS:-}
+    OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    MOCK_LLM_URL: ${MOCK_LLM_URL:-http://mockllm:9100}
+    USD_INR: ${USD_INR:-92.85}
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment: {POSTGRES_USER: tomato, POSTGRES_PASSWORD: tomato, POSTGRES_DB: tomato}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U tomato]
+      interval: 2s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      retries: 30
+  migrate:
+    <<: *app
+    restart: "no"
+    command: [sh, -c, "python -m tomato.common.migrate && python -m tomato.control.seed"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  gateway:
+    <<: *app
+    command: [uvicorn, tomato.gateway.app:app, --host, 0.0.0.0, --port, "8000", --workers, "2", --no-access-log]
+  control:
+    <<: *app
+    command: [uvicorn, tomato.control.app:app, --host, 0.0.0.0, --port, "8001"]
+  traces:
+    <<: *app
+    command: [python, -m, tomato.worker.traces]
+  evals:
+    <<: *app
+    environment:
+      <<: *env
+      GATEWAY_URL: http://gateway:8000
+      EVAL_CONCURRENCY: ${EVAL_CONCURRENCY:-1}
+    command: [python, -m, tomato.worker.evals]
+  mockllm:
+    <<: *app
+    profiles: [mock]
+    command: [uvicorn, tomato.mockllm.app:app, --host, 0.0.0.0, --port, "9100", --no-access-log]
+  edge:
+    image: caddy:2-alpine
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro]
+    depends_on: [gateway, control]
+
+volumes:
+  pgdata:
+  redisdata:

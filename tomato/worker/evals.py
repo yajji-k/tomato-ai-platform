@@ -285,11 +285,12 @@ async def process(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def run(pool: asyncpg.Pool, stop: asyncio.Event) -> None:
+async def run(pool: asyncpg.Pool, stop: asyncio.Event, gateway_url: str | None = None) -> None:
+    gateway_url = gateway_url or get_settings().gateway_url
     key_id, key = await create_eval_key(pool)
     timeout = aiohttp.ClientTimeout(total=get_settings().request_deadline_s + 20)
     try:
-        async with aiohttp.ClientSession(get_settings().gateway_url, timeout=timeout) as http:
+        async with aiohttp.ClientSession(gateway_url, timeout=timeout) as http:
             while not stop.is_set():
                 try:
                     claimed = await claim(pool)

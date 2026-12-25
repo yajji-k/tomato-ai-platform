@@ -15,6 +15,8 @@ from tomato.common.settings import ROOT
 from .evals import Case, DatasetIn, create_dataset
 from .prompts import PromptIn, VersionIn, add_version, create_prompt, move_label
 
+DIRECTORY = ROOT / "agent" / "seed"
+
 
 async def seed(pool, directory: Path) -> list[str]:
     added = []
@@ -67,7 +69,7 @@ async def _dataset(conn, item: dict) -> list[str]:
 
 
 async def main() -> None:
-    directory = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "agent" / "seed"
+    directory = Path(sys.argv[1]) if len(sys.argv) > 1 else DIRECTORY
     pool = await create_pool(max_size=1)
     try:
         print("seeded:", ", ".join(await seed(pool, directory)) or "nothing new")
