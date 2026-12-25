@@ -2,7 +2,30 @@
 
 An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cache and guardrails, plus the control plane that runs it. [CONTRACT.md](CONTRACT.md) describes the services, tables, APIs and events.
 
-Work in progress. The gateway comes first, then the prompt registry, evals, dashboard and a refund agent.
+## Run it with Ollama
+
+You need Docker, and [Ollama](https://ollama.com) with at least one chat model pulled (`ollama pull llama3.2:3b`).
+
+```sh
+cp .env.example .env        # then set ADMIN_TOKEN, and GEMINI_API_KEY for a second provider
+docker compose up --build
+```
+
+The gateway finds every chat model Ollama has. Create a team and call it:
+
+```sh
+KEY=$(curl -s -X POST localhost:8080/api/eval/team | sed 's/.*"api_key":"\([^"]*\)".*/\1/')
+curl localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+Any OpenAI SDK works with `base_url="http://localhost:8080/v1"`. No Ollama and no keys? Use the fake providers:
+
+```sh
+PROVIDERS_FILE=config/providers.mock.yaml docker compose --profile mock up --build
+```
+
+Providers, models and prices are in `config/providers.yaml`. Ollama has no list price, so it carries a small notional one that keeps budgets meaningful.
 
 ## Prompts, evals and the dashboard
 
@@ -22,3 +45,36 @@ python -m tomato.worker.evals    # queued eval runs, through the gateway
 ```
 
 `python -m tomato.control.seed` loads the refund agent's prompts and eval cases.
+
+## How a request flows
+
+1. **Key lookup** from memory (Postgres on a miss, refreshed at once when settings change).
+2. **Limits:** one Redis script checks the key's requests per minute and the team's budget, and reserves the estimated cost, so parallel requests can't overspend together. The real cost replaces the reservation before the last byte is sent.
+3. **Guardrails:** personal data becomes placeholders such as `[PHONE_1]`. Then blocked topics are checked, by exact phrase first and by a model second.
+4. **Semantic cache.** A request waits for it 20 ms at most.
+5. **Routing:** models are ranked by the policy, and tried in turn until one answers.
+6. **JSON schema** answers are checked, and repaired once.
+7. **Trace:** queued in memory after the answer is settled, then Redis, then Postgres. If Redis is down, traces wait and requests go on.
+
+**Circuit breaker.** One per provider, shared through Redis. It opens when a 30 s window has at least 5 failures and they are at least half of the calls. After 15 s it lets one probe through: success closes it, failure opens it for twice as long, up to 2 minutes. A 429 doesn't count as a failure. It pauses that one model for as long as the provider asks. Failures made with the chaos header count in a separate breaker for that team, so a test can't cut a provider off for everyone.
+
+**Fallback in streams.** The gateway switches providers freely until the first real output arrives. After that it can't without garbling the answer, so it sends an error event.
+
+**How the cache avoids wrong answers.** The team, earlier messages, system prompt, model or policy and settings must match exactly. Only the last user message may differ, and only if its embedding is close enough and it agrees on numbers, names, negation, opposites and word order. "Convert USD to INR" and "Convert INR to USD" score 0.97, and are still kept apart. Requests with tools, personal data or words like "today" are never cached.
+
+## Known limits
+
+- If Redis is down, requests are served without limits, budgets or breakers. That is a choice: an outage there should not stop every team.
+- The embedding model knows English only. Other languages get exact cache matches.
+- When a client leaves mid-stream, or a provider sends no token counts, usage is estimated and the trace says so.
+- `n` above 1 is refused.
+
+## Develop
+
+```sh
+uv sync
+uv run --no-project --with onnx --with onnxruntime python scripts/prepare_embedding_model.py
+TEST_DATABASE_URL=postgresql://... TEST_REDIS_URL=redis://localhost:6379/5 uv run pytest
+```
+
+The tests start the real services with fake providers. They wipe the database they are given, which needs pgvector.

@@ -45,10 +45,20 @@ async def _purge_forever(cache: SemanticCache) -> None:
             log.warning("cache purge failed: %s", type(e).__name__)
 
 
+async def _warm_up(redis: aioredis.Redis) -> None:
+    """Opens connections before the first burst needs them."""
+    try:
+        await asyncio.gather(*(redis.ping() for _ in range(50)))
+    except (aioredis.RedisError, OSError) as e:
+        log.warning("Redis is not reachable yet: %s", type(e).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: Starlette):
     settings = get_settings()
-    pool, redis, listener = await create_pool(), create_redis(), create_blocking_redis()
+    pool = await create_pool(min_size=5)
+    redis, listener = create_redis(), create_blocking_redis()
+    await _warm_up(redis)
     registry = Registry.load(settings)
     if not registry.providers:
         log.error("no provider is configured; see .env.example")

@@ -206,9 +206,17 @@ class SemanticCache:
             log.warning("cache lookup failed: %s", type(e).__name__)
             return False
 
+    @staticmethod
+    def _context(team: Team, lookup: Lookup) -> str:
+        """Set while Postgres holds at least one answer for this context."""
+        return f"cachectx:{team.id}:{lookup.context_key}"
+
     async def _find(self, team: Team, lookup: Lookup) -> Mapping | None:
-        if raw := await self.redis.get(lookup.exact_key):
+        raw, comparable = await self.redis.mget(lookup.exact_key, self._context(team, lookup))
+        if raw:
             return {**orjson.loads(raw), "similarity": 1.0}
+        if not comparable:
+            return None  # nothing stored for this context yet, so there is no need to embed
         if not self.embedder or not _mostly_english(lookup.query):
             return None
         lookup.embedding = asyncio.ensure_future(self.embedder.embed(lookup.query))
@@ -236,7 +244,9 @@ class SemanticCache:
                 orjson.dumps({"response": response, "cost_micro_inr": cost_micro_inr}),
                 ex=team.cache_ttl_s,
             )
-            vector = await lookup.embedding if lookup.embedding else None
+            if not self.embedder or not _mostly_english(lookup.query):
+                return
+            vector = await (lookup.embedding or self.embedder.embed(lookup.query))
             if vector is not None:
                 await self.pool.execute(
                     "INSERT INTO semantic_cache (team_id, context_key, query, embedding, response, "
@@ -245,6 +255,7 @@ class SemanticCache:
                     team.id, lookup.context_key, lookup.query, to_pgvector(vector), response,
                     cost_micro_inr, team.cache_ttl_s,
                 )  # fmt: skip
+                await self.redis.set(self._context(team, lookup), 1, ex=team.cache_ttl_s)
         except (aioredis.RedisError, asyncpg.PostgresError, OSError, TimeoutError) as e:
             log.warning("cache store failed: %s", type(e).__name__)
 

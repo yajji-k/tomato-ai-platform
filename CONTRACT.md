@@ -133,4 +133,5 @@ Error rate is `status = 'error'` over `kind = 'request'`. Latency percentiles co
 | `cool:{provider}/{model}` | Rate-limited by the provider until it expires |
 | `lat:{provider}/{model}` | Moving average latency, for `fastest` |
 | `cache:{team_id}:{epoch}:{hash}` | Exact-match cache entry |
+| `cachectx:{team_id}:{context}` | Set while the semantic cache holds something to compare with |
 | `cachestats:{team_id}` | Hash `hit`, `miss` |
