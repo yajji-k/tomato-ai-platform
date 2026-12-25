@@ -1,0 +1,54 @@
+# LLM providers, their models and prices. All speak OpenAI's chat completions format.
+#
+# A provider is active when the variable in `enabled_by` is set.
+# input_usd / output_usd: list price per million tokens.
+# quality: 0-100, our own ranking for the `best` policy. Adjust it from eval results.
+# ttft_ms / tps: starting guess for the `fastest` policy, replaced by measured latency.
+# reasoning: true means hidden thinking uses up max_tokens, so short requests avoid the model.
+
+providers:
+  ollama:
+    enabled_by: OLLAMA_BASE_URL
+    base_url_env: OLLAMA_BASE_URL
+    api_key_env: OLLAMA_API_KEY      # only for ollama.com; a local server ignores it
+    models_env: OLLAMA_MODELS
+    discover: ollama                 # use whatever models have been pulled
+    timeout_s: 120                   # the first call loads the model into memory
+    first_token_s: 90
+    params: [temperature, top_p, max_tokens, stop, seed, frequency_penalty, presence_penalty,
+             response_format, tools, reasoning_effort]
+    # Running locally has no list price. This notional price stands in for hardware cost, so
+    # budgets and spend reports still mean something. Set both to 0 to treat it as free.
+    model_defaults: {input_usd: 0.05, output_usd: 0.10, ttft_ms: 600, tps: 30, context: 8192}
+
+  # Prices from https://ai.google.dev/gemini-api/docs/pricing, 2026-12-25.
+  gemini:
+    enabled_by: GEMINI_API_KEY
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key_env: GEMINI_API_KEY
+    timeout_s: 60
+    first_token_s: 20
+    params: [temperature, top_p, max_tokens, stop, response_format, tools, tool_choice,
+             reasoning_effort]
+    keep_extra_content: true         # Gemini 3 needs its thought signatures sent back
+    models:
+      gemini-2.5-flash-lite:
+        {input_usd: 0.10, output_usd: 0.40, quality: 70, ttft_ms: 400, tps: 250, context: 1048576, vision: true}
+      gemini-3.5-flash-lite:
+        {input_usd: 0.30, output_usd: 2.50, quality: 82, ttft_ms: 600, tps: 250, context: 1048576, vision: true, reasoning: true}
+
+  # Prices from https://console.groq.com/docs/models, 2026-12-25.
+  groq:
+    enabled_by: GROQ_API_KEY
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    timeout_s: 60
+    first_token_s: 15
+    params: [temperature, top_p, max_tokens, stop, seed, response_format, tools, tool_choice,
+             parallel_tool_calls, reasoning_effort]
+    schema_with_tools: false         # structured output can't be combined with tools
+    models:
+      openai/gpt-oss-20b:
+        {input_usd: 0.17, output_usd: 0.36, quality: 68, ttft_ms: 250, tps: 1000, context: 131072, reasoning: true}
+      openai/gpt-oss-120b:
+        {input_usd: 0.33, output_usd: 0.71, quality: 80, ttft_ms: 300, tps: 500, context: 131072, reasoning: true}

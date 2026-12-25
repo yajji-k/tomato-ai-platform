@@ -1,0 +1,25 @@
+# Fake providers served by tomato.mockllm, for tests and local work without any API key.
+defaults: &defaults
+  enabled_by: MOCK_LLM_URL
+  api_key_env: MOCK_LLM_KEY
+  timeout_s: 2
+  first_token_s: 2
+  params: [temperature, top_p, max_tokens, stop, seed, response_format, tools, tool_choice]
+
+providers:
+  alpha:
+    <<: *defaults
+    base_url: ${MOCK_LLM_URL}/alpha/v1
+    models:
+      alpha-small: {input_usd: 0.05, output_usd: 0.10, quality: 50, ttft_ms: 300, tps: 100, context: 32000}
+      alpha-large: {input_usd: 2.00, output_usd: 8.00, quality: 95, ttft_ms: 900, tps: 60, context: 128000}
+  beta:
+    <<: *defaults
+    base_url: ${MOCK_LLM_URL}/beta/v1
+    models:
+      beta-turbo: {input_usd: 0.50, output_usd: 1.00, quality: 70, ttft_ms: 50, tps: 900, context: 32000}
+  gamma:
+    <<: *defaults
+    base_url: ${MOCK_LLM_URL}/gamma/v1
+    models:
+      gamma-base: {input_usd: 0.80, output_usd: 1.60, quality: 75, ttft_ms: 400, tps: 90, context: 32000}
