@@ -1,0 +1,77 @@
+"""Checks the model's reply against what really happened, before the customer sees it.
+
+The money is safe without this: refunds are decided in policy.py. This stops the agent from
+promising a refund that was never made. The claim patterns are English only, so the page also
+shows refunds straight from the database.
+"""
+
+import re
+
+_AMOUNT = re.compile(
+    r"(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:rupees|inr)\b", re.I
+)
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_NOT_A_CLAIM = re.compile(
+    r"\b(no|not|never|cannot|if|once|when|will|would|could|before|unless)\b|n['’]t\b|\?", re.I
+)
+_REFUND_DONE = re.compile(
+    r"\brefund(?:\s+\S+){0,8}?\s+(?:has|have|is|was)(?:\s+(?:already|now|just|been))*\s+"
+    r"(?:issued|processed|initiated|approved|credited|completed|sent|made)\b"
+    r"|\bI(?:['’]ve| have)?\s+(?:\w+\s+)?(?:issued|processed|initiated|approved|refunded)\b"
+    r"|\b(?:have|has|been)\s+refunded\b",
+    re.I,
+)
+_HANDED_OVER = re.compile(
+    r"\bI(?:['’]ve| have)?\s+(?:\w+\s+)?(?:escalated|passed|forwarded|transferred|raised)\b"
+    r"|\b(?:has|have) been (?:escalated|passed|forwarded|transferred)\b",
+    re.I,
+)
+
+
+def _value(text: str) -> float:
+    return float(text.replace(",", ""))
+
+
+def _known_amounts(messages: list[dict], refunds: list[dict]) -> list[float]:
+    """Numbers from tool results, the customer's own words, and the total refunded so far."""
+    text = " ".join(str(m["content"]) for m in messages if m["role"] in ("tool", "user", "system"))
+    known = [_value(n) for n in _NUMBER.findall(text)]
+    known.append(sum(r["amount_inr"] for r in refunds))
+    return known
+
+
+def find_problem(reply: str, messages: list[dict], outcome: dict) -> str | None:
+    """Returns an instruction for the model to fix its reply, or None if it holds up."""
+    text = reply.strip()
+    if not text:
+        return "Your reply was empty. Answer the customer."
+    if text.startswith(("{", "[", "```", "<tool_call")) or _names_a_tool(text):
+        return "Do not write tool calls or JSON as text. Call the tool, or answer in plain words."
+
+    known = _known_amounts(messages, outcome["refunds"])
+    for match in _AMOUNT.finditer(text):
+        amount = _value(match[1] or match[2])
+        if not any(abs(amount - k) < 1 for k in known):  # allows ₹249 for ₹249.40
+            return (
+                f"₹{amount:g} does not appear in any tool result. "
+                "Only state amounts that a tool returned."
+            )
+
+    earlier_refund = any(
+        m["role"] == "tool" and '"already_refunded_inr"' in m["content"] for m in messages
+    )
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        if _NOT_A_CLAIM.search(sentence):
+            continue
+        if _REFUND_DONE.search(sentence) and not outcome["refunds"] and not earlier_refund:
+            return (
+                "No refund has been issued in this chat. Call issue_refund if the customer asked "
+                "for one, or tell them truthfully that none was made."
+            )
+        if _HANDED_OVER.search(sentence) and not outcome["escalations"]:
+            return "This has not been passed to a person. Call escalate_to_human first, or say so."
+    return None
+
+
+def _names_a_tool(text: str) -> bool:
+    return bool(re.search(r"\b(list_orders|check_refund|issue_refund|escalate_to_human)\b", text))

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato refunds</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1f1d1a;--soft:#6a655d;--line:#dedad2;--accent:#c22f1d;--ok:#1d6b3f;--okbg:#e6f2ea;--warn:#7d4a00;--warnbg:#fbefd9}
+@media(prefers-color-scheme:dark){:root{--bg:#191816;--card:#23211e;--ink:#eeebe5;--soft:#a8a298;--line:#3a3732;--accent:#e2553f;--ok:#8fd3a9;--okbg:#1d3325;--warn:#edc07c;--warnbg:#3a2c14}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+h1{font-size:18px;margin:0}h2{font-size:14px;margin:0 0 10px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button:disabled,input:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.soft{color:var(--soft);font-size:13px}
+main{flex:1;min-height:0}
+#pick{max-width:860px;margin:32px auto;padding:0 20px}
+#personas{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:16px}
+#personas button{text-align:left;padding:14px}#personas b{display:block}
+#desk{display:grid;grid-template-columns:270px minmax(0,1fr) 340px;height:100%}
+#desk>section{padding:16px 20px;overflow-y:auto;min-width:0}
+#desk>section+section{border-left:1px solid var(--line)}
+#chat{display:flex;flex-direction:column;padding:0!important;overflow:hidden!important}
+#log{flex:1;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:80%;padding:9px 13px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);align-self:flex-start}
+.msg.user{align-self:flex-end;background:var(--accent);border-color:var(--accent);color:#fff}
+@media(prefers-color-scheme:dark){.msg.user{background:#a83321;border-color:#a83321}}
+.note{padding:9px 13px;border-radius:8px;background:var(--okbg);color:var(--ok)}
+.note.person{background:var(--warnbg);color:var(--warn)}
+#tries{display:flex;gap:8px;flex-wrap:wrap;padding:0 20px 10px}#tries button{font-size:13px;padding:5px 10px;text-align:left}
+form{display:flex;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
+form input{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+form button{background:var(--accent);border-color:var(--accent);color:#fff}
+.order{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+.order ul{margin:6px 0;padding:0;list-style:none}
+.step{border-bottom:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere}
+.step code{font-size:12px}.step summary{cursor:pointer}
+.step pre{white-space:pre-wrap;font-size:12px;margin:6px 0 0}
+#outage{display:block;margin-bottom:12px}
+#outage input{vertical-align:middle}
+[hidden]{display:none!important}
+@media(min-width:981px){body{height:100vh}main{overflow-y:auto}}
+@media(max-width:980px){#desk{grid-template-columns:1fr;height:auto}#desk>section+section{border-left:0;border-top:1px solid var(--line)}#chat{order:-1;height:75vh}}
+</style>
+</head>
+<body>
+<header><h1>Tomato refunds</h1><span class="soft" id="who">Demo with made-up orders</span><button id="switch" hidden>Change customer</button></header>
+<main>
+<div id="pick"><h2>Choose a customer to chat as</h2>
+<p class="soft">Each chat starts with fresh orders. The refund rules are an assumed policy.</p><div id="personas"></div></div>
+<div id="desk" hidden>
+  <section aria-label="Orders"><h2>Orders</h2><div id="orders"></div></section>
+  <section id="chat" aria-label="Chat"><div id="log" role="log" aria-live="polite"></div><div id="tries"></div>
+    <form id="form"><input id="text" maxlength="2000" autocomplete="off" aria-label="Your message" placeholder="What went wrong with your order?"><button>Send</button></form></section>
+  <section aria-label="Behind the scenes"><h2>Behind the scenes</h2>
+    <label id="outage" class="soft" hidden><input type="checkbox" id="fail"> <span></span></label>
+    <div id="cost" class="soft"></div><div id="steps"></div></section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const inr = n => new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(n);
+let session, provider, shown;
+
+async function api(path, options) {
+  const r = await fetch('/agent/api' + path, options);
+  if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(typeof b.detail === 'string' ? b.detail : 'Something went wrong. Please try again'); }
+  return r;
+}
+const post = (path, body, headers = {}) => api(path, {method: 'POST', headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify(body)});
+
+function bubble(role, text) { const b = el('div', 'msg ' + role, text); $('log').append(b); b.scrollIntoView({block: 'end'}); return b; }
+
+function showOrders(orders) {
+  $('orders').replaceChildren(...orders.map(o => {
+    const c = el('div', 'order'); c.append(el('b', '', o.restaurant), el('div', 'soft', o.order_id));
+    const ul = el('ul'); o.items.forEach(i => ul.append(el('li', '', `${i.quantity} x ${i.name}`))); c.append(ul);
+    const state = o.status === 'cancelled' ? `Cancelled by ${o.cancelled_by}` : o.status === 'delivered' ? `Delivered ${o.delivered}` : 'Not delivered yet';
+    c.append(el('div', 'soft', state + (o.minutes_late ? `, ${o.minutes_late} min late` : '')), el('div', '', `Paid ${inr(o.paid_inr)}`));
+    if (o.already_refunded_inr) c.append(el('div', 'note', `Refunded ${inr(o.already_refunded_inr)}`));
+    return c;
+  }));
+}
+
+function showOutcomes(d) {   // straight from the database, whatever the model said
+  d.refunds.slice(shown.refunds).forEach(r => $('log').append(el('div', 'note', `Refund made: ${inr(r.amount_inr)} to your ${r.refund_to}, order ${r.order_id}`)));
+  d.escalations.slice(shown.escalations).forEach(e => $('log').append(el('div', 'note person', `Sent to a person${e.order_id ? ', order ' + e.order_id : ''}`)));
+  shown = {refunds: d.refunds.length, escalations: d.escalations.length};
+  $('log').lastElementChild?.scrollIntoView({block: 'end'});
+}
+
+function showStep(s) {
+  const d = el('div', 'step');
+  if (s.kind === 'model') {
+    d.append(el('b', '', `Model: ${s.provider || 'unknown'}${s.model ? ' / ' + s.model : ''}`),
+      el('div', 'soft', [`${(s.ms / 1000).toFixed(1)} s`, s.tokens && `${s.tokens} tokens`, s.fallback && 'used a fallback', s.prompt_version && `prompt v${s.prompt_version}`].filter(Boolean).join(', ')));
+    if (s.trace_id) { const t = el('div', 'soft', 'Trace '); t.append(el('code', '', s.trace_id)); d.append(t); }
+    if (s.provider) { provider = s.provider; $('outage').hidden = false; $('outage').querySelector('span').textContent = `Pretend ${provider} is down for the next message`; }
+  } else if (s.kind === 'tool') {
+    const x = el('details'); x.append(el('summary', '', `Tool: ${s.name}${s.result.decision ? ', ' + s.result.decision : s.result.error ? ', error' : ''}`),
+      el('pre', '', `${typeof s.arguments === 'string' ? s.arguments : JSON.stringify(s.arguments)}\n\n${JSON.stringify(s.result, null, 2)}`)); d.append(x);
+  } else if (s.kind === 'check') d.append(el('b', '', 'Reply held back'), el('div', 'soft', s.problem));
+  else d.append(el('b', '', 'Gateway error'), el('div', 'soft', `${s.status} ${s.code}`));
+  $('steps').append(d); d.scrollIntoView({block: 'nearest'});
+}
+
+async function showCost() {
+  const {traces} = await (await api(`/sessions/${session}/traces`)).json();
+  if (traces.length) $('cost').textContent = `${traces.length} traced calls, ₹${traces.reduce((a, t) => a + t.cost_inr, 0).toFixed(4)} in total`;
+}
+
+function open(d, tries) {
+  session = d.session_id; shown = {refunds: 0, escalations: 0}; history.replaceState(null, '', '#' + session);
+  $('log').replaceChildren(); $('steps').replaceChildren(); $('cost').textContent = ''; $('outage').hidden = true; $('fail').checked = false;
+  $('who').textContent = `Chatting as ${d.customer.name}`; $('pick').hidden = true; $('desk').hidden = false; $('switch').hidden = false;
+  showOrders(d.orders); d.messages.forEach(m => bubble(m.role, m.content)); d.steps.forEach(showStep); showOutcomes(d);
+  $('tries').replaceChildren(...tries.map(t => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { b.remove(); send(t); }; return b; }));
+  if (d.steps.length) showCost().catch(() => {});
+}
+
+let busy = false;
+async function send(text) {
+  if (busy || !text.trim()) return;
+  busy = true; $('form').querySelectorAll('input,button').forEach(e => e.disabled = true); $('tries').querySelectorAll('button').forEach(e => e.disabled = true);
+  bubble('user', text); const wait = bubble('assistant soft', 'Looking into it…'); const mine = session;
+  try {
+    const body = {text}; if ($('fail').checked && provider) body.fail_provider = provider;
+    const r = await post(`/sessions/${session}/messages`, body, {Accept: 'text/event-stream'});
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader(); let buffer = '', replied = false;
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) break; buffer += value;
+      const parts = buffer.split('\n\n'); buffer = parts.pop();
+      if (mine !== session) continue;
+      for (const p of parts) { const e = JSON.parse(p.slice(6)); if (e.type === 'step') showStep(e.step); else { replied = true; wait.remove(); bubble('assistant', e.reply); showOutcomes(e); showOrders(e.orders); } }
+    }
+    if (!replied) throw new Error('The answer was cut off. Reload to see where things stand');
+    setTimeout(() => mine === session && showCost().catch(() => {}), 1500);
+  } catch (e) { wait.remove(); if (mine === session) bubble('assistant', e.message); }
+  busy = false; $('fail').checked = false;
+  $('form').querySelectorAll('input,button').forEach(e => e.disabled = false); $('tries').querySelectorAll('button').forEach(e => e.disabled = false); $('text').focus();
+}
+$('form').onsubmit = e => { e.preventDefault(); const t = $('text').value; $('text').value = ''; send(t); };
+$('switch').onclick = () => { session = null; history.replaceState(null, '', location.pathname); $('pick').hidden = false; $('desk').hidden = true; $('switch').hidden = true; $('who').textContent = 'Demo with made-up orders'; };
+
+(async () => {
+  const {personas} = await (await api('/personas')).json();
+  $('personas').append(...personas.map(p => { const b = el('button'); b.append(el('b', '', p.name), el('span', 'soft', p.about));
+    b.onclick = async () => { try { open(await (await post('/sessions', {persona: p.id})).json(), p.try); } catch (e) { $('who').textContent = e.message; } }; return b; }));
+  if (location.hash.length > 1) { try { const d = await (await api('/sessions/' + encodeURIComponent(location.hash.slice(1)))).json(); open(d, []); } catch { history.replaceState(null, '', location.pathname); } }
+})();
+</script>
+</body>
+</html>

@@ -16,4 +16,4 @@ COPY . .
 ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app PYTHONUNBUFFERED=1
 USER tomato
 EXPOSE 8080
-CMD ["sh", "-c", "exec uvicorn tomato.allinone:app --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["sh", "-c", "export PORT=${PORT:-8080}; export GATEWAY_URL=http://127.0.0.1:$PORT CONTROL_URL=http://127.0.0.1:$PORT; exec uvicorn tomato.allinone:app --host 0.0.0.0 --port $PORT"]

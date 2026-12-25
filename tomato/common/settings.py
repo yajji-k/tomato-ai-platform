@@ -53,10 +53,12 @@ class Settings:
     breaker_window_s: float = field(default_factory=lambda: float(_env("BREAKER_WINDOW_S", "30")))
     breaker_open_s: float = field(default_factory=lambda: float(_env("BREAKER_OPEN_S", "15")))
 
-    # Eval runner
-    gateway_url: str = field(
-        default_factory=lambda: _env("GATEWAY_URL", "http://localhost:8000").rstrip("/")
-    )
+    # Refund agent. It reaches models only through gateway_url, with an ordinary team key.
+    agent_api_key: str = field(default_factory=lambda: _env("AGENT_API_KEY", ""))
+    agent_model: str = field(default_factory=lambda: _env("AGENT_MODEL", "auto"))
+    gateway_url: str = field(default_factory=lambda: _env("GATEWAY_URL", "http://localhost:8000"))
+    control_url: str = field(default_factory=lambda: _env("CONTROL_URL", "http://localhost:8001"))
+
     eval_concurrency: int = field(default_factory=lambda: int(_env("EVAL_CONCURRENCY", "1")))
 
 

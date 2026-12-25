@@ -15,6 +15,7 @@ import httpx
 import orjson
 import pytest
 import redis.asyncio as aioredis
+from agent_stub import agent, new_chat, pool, stub  # noqa: F401  (fixtures)
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = os.environ.get("TEST_DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato_test")
@@ -37,7 +38,9 @@ os.environ.update(ENV)
 def services():
     async def prepare():
         conn = await asyncpg.connect(DB)
-        await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        await conn.execute(
+            "DROP SCHEMA IF EXISTS shop CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"
+        )
         await conn.close()
         r = aioredis.from_url(REDIS)
         await r.flushdb()
