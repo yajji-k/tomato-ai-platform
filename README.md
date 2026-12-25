@@ -6,7 +6,7 @@ An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cac
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): where the hot path ends, the circuit breaker, wrong cache answers, and what breaks at 10x traffic
 - [agent/README.md](agent/README.md): the refund agent and its rules
 
-**Status, 2026-12-25.** All features below are built, and 247 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. Not tested yet: a real Ollama, and the agent, evals and experiments on real models. There is no public deployment yet.
+**Status, 2026-12-25.** All features below are built, and 272 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. The refund agent was tested on a laptop with `qwen3:8b` on Ollama: 13 of 13 chats settled correctly in three runs, at about 6 s a model call. Not tested yet: evals and experiments on real models. There is no public deployment yet.
 
 ```
 apps, refund agent ──► gateway ──► Ollama, Gemini, Groq
