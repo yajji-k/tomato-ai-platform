@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato AI Platform</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; }
+  h1 { line-height: 1.2; }
+  pre { overflow-x: auto; padding: 1rem; border: 1px solid #8886; border-radius: 8px; font-size: 14px; }
+  li { margin: .5rem 0; }
+</style>
+<h1>Tomato AI Platform</h1>
+<p>One OpenAI-compatible gateway for every team's LLM calls, with routing, fallback, budgets, caching, guardrails and traces.</p>
+<ul>
+  <li><a href="/agent">Refund agent</a>: chat with a support agent that runs through the gateway</li>
+  <li><a href="/admin">Admin dashboard</a>: spend, latency, traces, prompts and evals (needs a login)</li>
+  <li><a href="https://github.com/yajji-k/tomato-ai-platform">Source code and documentation</a></li>
+</ul>
+<h2>Call the API</h2>
+<p>Create a test team, then use its key:</p>
+<pre>curl -X POST <span class="o">https://this-site</span>/api/eval/team
+
+curl <span class="o">https://this-site</span>/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}]}'</pre>
+<script>document.querySelectorAll(".o").forEach(e => { e.textContent = location.origin; });</script>
+</html>

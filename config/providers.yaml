@@ -40,7 +40,7 @@ providers:
       gemini-3.5-flash-lite:
         {input_usd: 0.30, output_usd: 2.50, quality: 82, ttft_ms: 600, tps: 250, context: 1048576, vision: true, reasoning: true}
 
-  # Prices from https://console.groq.com/docs/models, 2026-12-25.
+  # Prices from https://console.groq.com/docs/models, 2026-12-27.
   groq:
     enabled_by: GROQ_API_KEY
     base_url: https://api.groq.com/openai/v1
@@ -55,3 +55,6 @@ providers:
         {input_usd: 0.17, output_usd: 0.36, quality: 68, ttft_ms: 250, tps: 1000, context: 131072, reasoning: true}
       openai/gpt-oss-120b:
         {input_usd: 0.33, output_usd: 0.71, quality: 80, ttft_ms: 300, tps: 500, context: 131072, reasoning: true}
+      # The free plan allows 100 requests a day per model, so a third model adds room.
+      qwen/qwen3.8-27b:
+        {input_usd: 0.80, output_usd: 4.00, quality: 78, ttft_ms: 350, tps: 450, context: 131072, vision: true, reasoning: true}

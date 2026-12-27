@@ -57,7 +57,7 @@ async def _warm_up(redis: aioredis.Redis) -> None:
 @asynccontextmanager
 async def lifespan(app: Starlette):
     settings = get_settings()
-    pool = await create_pool(min_size=5)
+    pool = await create_pool(min_size=min(5, settings.db_pool_max))
     redis, listener = create_redis(), create_blocking_redis()
     await _warm_up(redis)
     registry = Registry.load(settings)

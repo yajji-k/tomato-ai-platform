@@ -1,0 +1,8 @@
+# HTTPS on a public server. Caddy gets and renews the certificates for SITE_ADDRESS by itself.
+{
+	admin off
+}
+
+{$SITE_ADDRESS} {
+	import routes
+}
