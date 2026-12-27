@@ -1,0 +1,9 @@
+{
+	admin off
+}
+
+{$SITE_ADDRESS} {
+	reverse_proxy gateway:8000 {
+		flush_interval -1
+	}
+}

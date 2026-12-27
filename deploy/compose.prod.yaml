@@ -1,0 +1,11 @@
+# On top of compose.yaml, for a public server. deploy/server.sh turns it on through COMPOSE_FILE.
+services:
+  edge:
+    command: [caddy, run, --config, /etc/caddy/Caddyfile.prod, --adapter, caddyfile]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    ports: !override ["80:80", "443:443", "443:443/udp"]
+    volumes: [caddydata:/data]
+
+volumes:
+  caddydata:

@@ -17,7 +17,7 @@ async def create_pool(max_size: int = 10, min_size: int = 1) -> asyncpg.Pool:
     return await asyncpg.create_pool(
         get_settings().database_url,
         min_size=min_size,
-        max_size=max_size,
+        max_size=max(min_size, min(max_size, get_settings().db_pool_max)),
         init=_setup,
         command_timeout=10,
         timeout=5,  # to connect

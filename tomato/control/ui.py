@@ -1,4 +1,7 @@
-"""Serves the admin UI at /admin: plain files, no build step. The data needs the admin token."""
+"""Serves the front page at / and the admin UI at /admin: plain files, no build step.
+
+The data behind /admin needs the admin token.
+"""
 
 from pathlib import Path
 
@@ -15,6 +18,11 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-cache",
 }
+
+
+@router.get("/")
+async def home() -> FileResponse:
+    return FileResponse(FILES["home.html"])
 
 
 @router.get("/admin")

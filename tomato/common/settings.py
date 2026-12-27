@@ -24,6 +24,8 @@ class Settings:
             "DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato"
         )
     )
+    # Most Postgres connections one pool may open. Lower it for a hosted database with few to give.
+    db_pool_max: int = field(default_factory=lambda: int(_env("DB_POOL_MAX", "10")))
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     admin_token: str = field(default_factory=lambda: _env("ADMIN_TOKEN", ""))
     # Reads everything the admin token can and changes nothing, so it can be given out.
