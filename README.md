@@ -2,21 +2,34 @@
 
 An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cache and guardrails, plus the control plane that runs it.
 
+- [ARCHITECTURE.md](ARCHITECTURE.md): diagram, data model and trade-offs
 - [CONTRACT.md](CONTRACT.md): services, tables, APIs, headers, error codes and events
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): where the hot path ends, the circuit breaker, wrong cache answers, and what breaks at 10x traffic
 - [agent/README.md](agent/README.md): the refund agent and its rules
 
-**Status, 2026-12-25.** All features below are built, and 272 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. The refund agent was tested on a laptop with `qwen3:8b` on Ollama: 13 of 13 chats settled correctly in three runs, at about 6 s a model call. Not tested yet: evals and experiments on real models. There is no public deployment yet.
+On this page: [Feature status](#feature-status) · [Setup](#setup) · [Test logins](#test-logins) · [AI usage log](#ai-usage-log) · [Load test](#load-test) · [Known limits](#known-limits)
 
-```
-apps, refund agent ──► gateway ──► Ollama, Gemini, Groq
-                        │   │
-     limits, breakers,  │   └─ traces ─► Redis stream ─► trace worker ─► Postgres
-     exact cache: Redis ┘                                                   ▲
-     keys, embeddings: Postgres                                             │
-admin UI, test hooks, MCP ──► control plane ────────────────────────────────┘
-eval runner ──► gateway
-```
+## Feature status
+
+Everything in the table is built. The last column says what it was tested on, as of 2026-12-27. "Fake" means the automated tests (283, all passing) with real Postgres and Redis but a fake model provider.
+
+| | Feature | Tested on |
+|---|---|---|
+| M1 | Chat completions, streaming, tools, team keys | Fake, **real Gemini**. Real Ollama for the agent's tool calls |
+| M2 | Routing, fallback, circuit breaker, chaos header | Fake. Fallback also with **real Gemini** |
+| M3 | Budgets and rate limits | Fake. Token counts checked against **real Gemini** |
+| M4 | Semantic cache | Fake |
+| M5 | Redaction, blocked topics, JSON schema repair | Fake. JSON schema output also with **real Gemini** |
+| M6 | Prompt registry and evals | Fake. No eval has been run on real models yet |
+| M7 | Traces and dashboard | Fake |
+| M8 | Refund agent | Fake, **real Ollama** (`qwen3:8b` on a laptop): 13 of 13 chats right in three runs. The fixes were tuned on these same chats |
+| G1 | Admin UI | Fake |
+| G2 | Load test, 50 streams | Fake only: 41 to 44 ms p95 of added time |
+| G3 | Shadow traffic with a report | Fake |
+| Bonus | MCP server | Fake, with the official MCP client |
+| Bonus | A/B routing | Fake |
+| Bonus | Hindi personal data | Automated tests |
+| | Groq as a provider | **Not tested**, only configured |
 
 ## Where each requirement is
 
@@ -35,7 +48,11 @@ eval runner ──► gateway
 | G3 | Shadow traffic | `tomato/gateway/shadow.py` | Experiments in `/admin` |
 | Bonus | MCP server, A/B routing, Hindi personal data | `tomato/control/mcp.py`, `tomato/gateway/experiments.py`, `tomato/common/spoken.py` | [MCP](#ask-an-assistant-mcp), [A/B](#try-a-candidate-model-on-real-traffic), [Hindi](#personal-data) |
 
-## Run it with Ollama
+## Setup
+
+This runs everything on your computer. [.env.example](.env.example) lists every setting with a comment.
+
+### Run it with Ollama
 
 You need Docker, and [Ollama](https://ollama.com) with at least one chat model pulled (`ollama pull llama3.2:3b`).
 
@@ -60,6 +77,18 @@ PROVIDERS_FILE=config/providers.mock.yaml docker compose --profile mock up --bui
 
 Providers, models and prices are in `config/providers.yaml`. Ollama has no list price, so it carries a small notional one that keeps budgets meaningful.
 
+## Test logins
+
+| Where | Login |
+|---|---|
+| Refund agent, `/agent` | None. Pick one of the demo customers |
+| Gateway, `/v1/*` | Make your own key: `curl -X POST <address>/api/eval/team`. It needs `EVAL_HOOKS_ENABLED=true` |
+| Admin UI, `/admin`, to look around | The value of `REVIEWER_TOKEN`. It opens every page and can change nothing |
+| Admin UI, to make changes | The value of `ADMIN_TOKEN`. On your own computer you choose it in `.env` |
+| MCP, `/mcp` | The value of `REVIEWER_TOKEN`, or a team key for that team only |
+
+To try promotion, budgets and other changes, run the platform on your computer with your own `ADMIN_TOKEN`.
+
 ## The refund agent
 
 A support agent that settles refunds on a mock orders database, at `/agent`. It is an ordinary team on the gateway, so each model call has a trace, grouped by chat. The model proposes a claim, and code decides the amount.
@@ -68,7 +97,7 @@ It needs a team key in `AGENT_API_KEY` and a model that supports tool calls. [ag
 
 ## Prompts, evals and the dashboard
 
-Open `/admin` on the control plane and sign in with `ADMIN_TOKEN`.
+Open `/admin` on the control plane and sign in with `ADMIN_TOKEN`, or with `REVIEWER_TOKEN` to look without changing anything.
 
 - **Overview**: p50 and p95 latency, error rate, spend by team, cache hits and breaker state.
 - **Traces**: every request with its provider attempts, tokens, cost and redacted text.
@@ -96,7 +125,7 @@ claude mcp add --transport http tomato http://localhost:8080/mcp --header "Autho
 
 | Token | Sees |
 |---|---|
-| `MCP_TOKEN` | Every team |
+| `MCP_TOKEN` or `REVIEWER_TOKEN` | Every team |
 | A team's API key | That team only |
 | `ADMIN_TOKEN` | Refused, so that an assistant never holds a token that can change things |
 
@@ -197,6 +226,7 @@ Not done yet. When it is:
 
 - Run at least two gateway processes, as `compose.yaml` does, and repeat the load test there. The Dockerfile's default command runs everything in one process.
 - Set `ADMIN_TOKEN` and `MCP_TOKEN` to different long random values.
+- Set `REVIEWER_TOKEN` only if you mean to share it. Whoever has it sees the redacted text of every team's requests.
 - Set `EVAL_HOOKS_ENABLED=true` for the challenge's tests. Anyone can then create a team that spends up to ₹100, so turn it off afterwards.
 - Set up at least two providers that the host can really reach. Compose always turns Ollama on; if the host has none, set `DOCKER_OLLAMA_BASE_URL=` (empty) in `.env`, or it is offered as a provider that can't answer.
 - Compose listens on `127.0.0.1` only and Caddy does no HTTPS, so put a proxy with HTTPS in front.
@@ -211,3 +241,19 @@ uv run pytest
 ```
 
 The tests start the real services with fake providers. They wipe both databases, which need pgvector, and Redis databases 5 and 9. To use other addresses, set `TEST_DATABASE_URL`, `TEST_REDIS_URL`, `OPS_TEST_DATABASE_URL` and `OPS_TEST_REDIS_URL`.
+
+## AI usage log
+
+This project was built with Claude (Claude Opus 5.6 in Claude Code), directed by Yajnesh. Claude wrote the code, the tests and the documentation, this log included.
+
+| Date | What Claude did | What Yajnesh did |
+|---|---|---|
+| 25 Dec | Planned the work and wrote the gateway, control plane, prompt registry, evals, dashboard and refund agent | Gave the brief, created the repository, asked Claude to run the build from setup to hosting, and chose Ollama as the main provider with Gemini second |
+| 25 Dec | Added shadow traffic, A/B routing, the MCP server and Hindi redaction. Load-tested the gateway and tuned it | |
+| 25 and 26 Dec | Tested against real Gemini and real Ollama. Fixed what that showed, and the wrong cache answers found while writing the docs | Supplied the Gemini key and a Mac running Ollama |
+| 27 Dec | Checked the history for secrets, added the read-only login, wrote ARCHITECTURE.md | Shared the submission checklist |
+
+- **How it was split:** several Claude sessions worked in parallel on separate branches, and one coordinated them. That session decided to merge the pull requests, so no person reviewed the code line by line before it was merged.
+- **What Claude decided:** the technical design, and the refund policy, because the brief gives none.
+- **How it was checked:** automated tests, runs against real models as listed under [Feature status](#feature-status), and a load test. Claude also wrote the tests and the example questions for the cache, so they are not independent proof.
+- **In the product:** models also run inside the platform: the refund agent, the blocked-topics check, JSON repair and the optional judge in shadow runs.

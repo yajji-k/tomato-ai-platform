@@ -1,9 +1,9 @@
 """MCP server at /mcp: lets an AI assistant ask about spend, errors, traces and live prompts.
 
-Read only. Two kinds of bearer token work, and neither can change anything here:
+Read only. These bearer tokens work, and none can change anything here:
 
-- MCP_TOKEN sees every team. It is separate from ADMIN_TOKEN, so an assistant never holds a token
-  that can edit budgets or create keys.
+- MCP_TOKEN and REVIEWER_TOKEN see every team. ADMIN_TOKEN is refused, so an assistant never holds
+  a token that can edit budgets or create keys.
 - A team's ordinary API key sees that team and nothing else.
 
 No tool returns message text, not even redacted. It would let whoever wrote a prompt speak to the
@@ -11,7 +11,6 @@ assistant that reads the trace. The dashboard shows it to people instead.
 """
 
 import re
-import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from tomato.common.keys import hash_key
 from tomato.common.money import IST, period_start, to_inr
 from tomato.common.settings import get_settings
 
+from .deps import is_token
 from .metrics import STATS, shown
 
 server = MCPServer(
@@ -359,8 +359,8 @@ async def provider_health(ctx: Context) -> dict[str, Any]:
 
 
 async def _authenticate(app: FastAPI, token: str) -> Caller | None:
-    platform = get_settings().mcp_token
-    if platform and secrets.compare_digest(token.encode(), platform.encode()):
+    settings = get_settings()
+    if is_token(token, settings.mcp_token) or is_token(token, settings.reviewer_token):
         return Caller(app, None, None)
     row = await app.state.pool.fetchrow(
         "SELECT t.id, t.name FROM api_keys k JOIN teams t ON t.id = k.team_id "

@@ -137,9 +137,9 @@ The load generator shares those four cores, so part of the growth is the test it
 
 ## What was tested
 
-| | State on 2026-12-25 |
+| | State on 2026-12-27 |
 |---|---|
-| Test suite | 272 tests pass, against real Postgres and Redis with fake providers |
+| Test suite | 283 tests pass, against real Postgres and Redis with fake providers |
 | Breaker timing, Redis outage, Postgres outage, near-miss questions, route changes | Checked on a running gateway with fake providers |
 | Gemini | Tested with the real API: plain, streamed, tools, JSON schema, fallback and token counts |
 | Ollama | Refund agent only, with `qwen3:8b` on a laptop: 123 calls, median 6.3 s, slowest 18.4 s, none failed |

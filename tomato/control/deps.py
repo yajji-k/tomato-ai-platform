@@ -14,12 +14,25 @@ def pool(request: Request) -> asyncpg.Pool:
     return request.app.state.pool
 
 
-def require_admin(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> None:
-    token = get_settings().admin_token
-    if not token:
+def is_token(given: str, expected: str) -> bool:
+    """False when the expected token is not set."""
+    return bool(expected) and secrets.compare_digest(given.encode(), expected.encode())
+
+
+def require_admin(
+    request: Request, creds: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> None:
+    """ADMIN_TOKEN may do everything. REVIEWER_TOKEN may only read."""
+    settings = get_settings()
+    if not settings.admin_token:
         raise HTTPException(503, "ADMIN_TOKEN is not set")
-    if not creds or not secrets.compare_digest(creds.credentials.encode(), token.encode()):
+    given = creds.credentials if creds else ""
+    if is_token(given, settings.admin_token):
+        return
+    if not is_token(given, settings.reviewer_token):
         raise HTTPException(401, "invalid admin token")
+    if request.method != "GET":
+        raise HTTPException(403, "This login can look at everything but not change it")
 
 
 async def require_team(

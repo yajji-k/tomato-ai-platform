@@ -73,7 +73,7 @@ function signIn() {
       document.getElementById("toast").hidden = true;
       show();
     }),
-  }, h("h1", {}, "Tomato AI Platform"), field("Admin token (ADMIN_TOKEN on the server)", input), h("button", { class: "main" }, "Sign in")));
+  }, h("h1", {}, "Tomato AI Platform"), field("Admin or reviewer token", input), h("button", { class: "main" }, "Sign in")));
   input.focus();
 }
 
