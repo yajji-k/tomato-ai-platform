@@ -38,14 +38,14 @@ flowchart LR
 
 | Service | Code | Job |
 |---|---|---|
-| Edge | Caddy, in `deploy/` | One address: `/v1/*` to the gateway, `/agent*` to the agent, the rest to the control plane |
+| Edge | `deploy/caddy/` | One address: `/v1/*` to the gateway, `/agent*` to the agent, the rest to the control plane |
 | Gateway | `tomato/gateway/` | The hot path. Stateless apart from short-lived copies, so more can be added |
 | Control plane | `tomato/control/` | Settings, prompt registry, admin UI, dashboard, MCP server and test hooks |
 | Trace worker | `tomato/worker/traces.py` | Moves traces from the Redis stream to Postgres in batches |
 | Eval runner | `tomato/worker/evals.py` | Runs prompt versions against models, through the gateway like any other caller |
 | Refund agent | `agent/` | The reference app. It has an ordinary team key and no other way to reach a model |
 
-`compose.yaml` runs each as its own container, with two gateway processes. `tomato.allinone` runs them all in one process, for a small host.
+`compose.yaml` runs each as its own container, with two gateway processes. `tomato.allinone` runs them all in one process, for a small host. The [live site](https://168-144-117-50.sslip.io) runs that way, on 1 CPU and 512 MB, next to Postgres, Redis and Caddy.
 
 ## One request
 
