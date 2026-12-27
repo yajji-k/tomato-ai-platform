@@ -1,6 +1,6 @@
 # Hosting
 
-One Ubuntu 24.04 server with 4 GB of memory runs everything with Docker Compose. Caddy gets the HTTPS certificate.
+One Ubuntu 24.04 server runs everything with Docker Compose. With 2 GB of memory or more it runs two gateway processes and each service on its own. With less, `compose.small.yaml` puts all services in one process. After resizing the server, run `deploy.sh` again to switch. Caddy gets the HTTPS certificate.
 
 ```sh
 deploy/deploy.sh <server ip>                 # site: https://<ip with dashes>.sslip.io

@@ -22,13 +22,23 @@ fi
 secret POSTGRES_PASSWORD # Postgres reads it only when its volume is first made, so it never changes.
 secret ADMIN_TOKEN
 secret MCP_TOKEN
-put COMPOSE_FILE compose.yaml:deploy/compose.prod.yaml
+files=compose.yaml:deploy/compose.prod.yaml
+control=control:8001
+if [ "$(free -m | awk '/^Mem:/ {print $2}')" -lt 1800 ]; then
+  files=$files:deploy/compose.small.yaml
+  control=gateway:8000
+fi
+put COMPOSE_FILE "$files"
 put SITE_ADDRESS "$site"
 put EVAL_HOOKS_ENABLED true
 put DOCKER_OLLAMA_BASE_URL "" # No Ollama here.
 
 # --- Server ---
 cloud-init status --wait > /dev/null 2>&1 || true # A new server may still be installing updates.
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
 if ! command -v docker > /dev/null; then
   curl -fsSL https://get.docker.com | sh
 fi
@@ -37,31 +47,29 @@ if [ ! -f /etc/docker/daemon.json ]; then
   systemctl restart docker
 fi
 systemctl enable docker
-if [ ! -f /swapfile ]; then
-  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-  echo '/swapfile none swap sw 0 0' >> /etc/fstab
-fi
 ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443 && ufw --force enable
 
 # --- Platform ---
 chmod -R go+rX compose.yaml deploy # The containers read these as other users.
 docker compose build gateway
 docker compose up -d --wait postgres redis
-docker compose up -d
+docker compose up -d --remove-orphans
 if ! has AGENT_API_KEY; then
   sleep 5
-  key=$(docker compose exec -T control python - <<'PY'
+  key=$(docker compose exec -T -e PORT="${control#*:}" "${control%:*}" python - <<'PY'
 import json, os, time, urllib.request
+
+BASE = "http://localhost:" + os.environ["PORT"]
 
 def call(path, body):
     request = urllib.request.Request(
-        "http://localhost:8001/api/admin" + path, json.dumps(body).encode(),
+        BASE + "/api/admin" + path, json.dumps(body).encode(),
         {"Authorization": "Bearer " + os.environ["ADMIN_TOKEN"], "Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(request, timeout=10))
 
-for _ in range(30):
+for _ in range(90):
     try:
-        urllib.request.urlopen("http://localhost:8001/healthz", timeout=2)
+        urllib.request.urlopen(BASE + "/healthz", timeout=2)
         break
     except OSError:
         time.sleep(1)
@@ -70,8 +78,9 @@ print(call(f"/teams/{team['id']}/keys", {"name": "agent"})["api_key"])
 PY
   )
   put AGENT_API_KEY "$key"
-  docker compose up -d agent
+  docker compose up -d
 fi
 docker image prune -f > /dev/null
+docker builder prune -f --keep-storage 1GB > /dev/null
 docker compose ps
 echo "https://$site"

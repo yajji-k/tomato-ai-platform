@@ -1,0 +1,24 @@
+# On top of compose.prod.yaml, for a server with less than 2 GB of memory: one process does the
+# work of five. deploy/server.sh picks it by itself.
+services:
+  gateway:
+    command: !reset null # The image's default command serves everything.
+    environment:
+      PORT: "8000"
+      DB_POOL_MAX: "5"
+      CACHE_WAIT_MS: ${CACHE_WAIT_MS:-60}
+      AGENT_API_KEY: ${AGENT_API_KEY:-}
+      AGENT_MODEL: ${AGENT_MODEL:-auto}
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  postgres:
+    command: [postgres, -c, shared_buffers=48MB, -c, max_connections=40]
+  edge:
+    command: [caddy, run, --config, /etc/caddy/Caddyfile.small, --adapter, caddyfile]
+    depends_on: !override [gateway]
+  migrate: {profiles: [full]}
+  control: {profiles: [full]}
+  traces: {profiles: [full]}
+  evals: {profiles: [full]}
+  agent: {profiles: [full]}
