@@ -15,3 +15,15 @@ On the first run `server.sh` installs Docker, opens only SSH and the web ports, 
 - **Logs:** `ssh root@<ip> 'cd /opt/tomato && docker compose logs --tail 100 gateway'`
 
 `EVAL_HOOKS_ENABLED` is on, for the challenge's tests: anyone can create a team that spends up to ₹100. There is no backup of the database.
+
+## On a free host
+
+The image's default command runs everything in one process, with its own Redis when `REDIS_URL` is not set. It used about 160 MB of memory in a test with 512 MB and a tenth of a CPU, and passed `scripts/check_live.py`. It needs Postgres with pgvector somewhere else, in `DATABASE_URL`. Set `DB_POOL_MAX=2` if that database allows few connections, and `CACHE_WAIT_MS=150` because the CPU is slow.
+
+It is slower than the server, and a restart forgets cached answers and rate limits. Budgets are read back from the traces.
+
+## Check it
+
+```sh
+ADMIN_TOKEN=... python scripts/check_live.py https://<site>
+```

@@ -8,10 +8,6 @@ handle /agent* {
 		flush_interval -1
 	}
 }
-handle / {
-	root * /etc/caddy/site
-	file_server
-}
 handle {
 	reverse_proxy control:8001
 }
