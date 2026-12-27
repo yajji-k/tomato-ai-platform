@@ -38,7 +38,7 @@ flowchart LR
 
 | Service | Code | Job |
 |---|---|---|
-| Edge | `deploy/Caddyfile` | One address: `/v1/*` to the gateway, `/agent*` to the agent, the rest to the control plane |
+| Edge | Caddy, in `deploy/` | One address: `/v1/*` to the gateway, `/agent*` to the agent, the rest to the control plane |
 | Gateway | `tomato/gateway/` | The hot path. Stateless apart from short-lived copies, so more can be added |
 | Control plane | `tomato/control/` | Settings, prompt registry, admin UI, dashboard, MCP server and test hooks |
 | Trace worker | `tomato/worker/traces.py` | Moves traces from the Redis stream to Postgres in batches |

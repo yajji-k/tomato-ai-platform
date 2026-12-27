@@ -11,25 +11,28 @@ On this page: [Feature status](#feature-status) · [Setup](#setup) · [Test logi
 
 ## Feature status
 
-Everything in the table is built. The last column says what it was tested on, as of 2026-12-27. "Fake" means the automated tests (283, all passing) with real Postgres and Redis but a fake model provider.
+Everything in the table is built. The last two columns say what it was tested on, as of 2026-12-27:
 
-| | Feature | Tested on |
-|---|---|---|
-| M1 | Chat completions, streaming, tools, team keys | Fake, **real Gemini**. Real Ollama for the agent's tool calls |
-| M2 | Routing, fallback, circuit breaker, chaos header | Fake. Fallback also with **real Gemini** |
-| M3 | Budgets and rate limits | Fake. Token counts checked against **real Gemini** |
-| M4 | Semantic cache | Fake |
-| M5 | Redaction, blocked topics, JSON schema repair | Fake. JSON schema output also with **real Gemini** |
-| M6 | Prompt registry and evals | Fake. No eval has been run on real models yet |
-| M7 | Traces and dashboard | Fake |
-| M8 | Refund agent | Fake, **real Ollama** (`qwen3:8b` on a laptop): 13 of 13 chats right in three runs. The fixes were tuned on these same chats |
-| G1 | Admin UI | Fake |
-| G2 | Load test, 50 streams | Fake only: 41 to 44 ms p95 of added time |
-| G3 | Shadow traffic with a report | Fake |
-| Bonus | MCP server | Fake, with the official MCP client |
-| Bonus | A/B routing | Fake |
-| Bonus | Hindi personal data | Automated tests |
-| | Groq as a provider | **Not tested**, only configured |
+- **Automated tests:** 283, all passing, with real Postgres and Redis but a fake model provider.
+- **Real models:** a scripted check of the running platform with Gemini and Groq passed all 28 of its checks, both with Docker Compose and as a single container. It tries each feature once or a few times. Ollama was tested separately, on a laptop with `qwen3:8b`.
+
+| | Feature | Automated tests | Real models |
+|---|---|---|---|
+| M1 | Chat completions, streaming, tools, team keys | Yes | Gemini, Groq. Ollama for the agent's tool calls |
+| M2 | Routing, fallback, chaos header | Yes | Each provider made to fail in turn: Gemini and Groq cover for each other |
+| M2 | Circuit breaker opening and closing | Yes | No |
+| M3 | Budgets and rate limits | Yes | Yes. Token counts compared with Gemini's |
+| M4 | Semantic cache | Yes | One repeat, one rewording and one other team |
+| M5 | Redaction, blocked topics, JSON schema output | Yes | Yes. The repair retry only in automated tests |
+| M6 | Prompt registry and evals | Yes | **No eval has been run on real models yet** |
+| M7 | Traces and dashboard | Yes | Yes |
+| M8 | Refund agent | Yes | Ollama: 13 of 13 chats right in three runs, with fixes tuned on those same chats. Gemini and Groq: one refund |
+| G1 | Admin UI | Its API and files | Opened on a running copy with fake models |
+| G2 | Load test, 50 streams | 41 to 44 ms of added time at p95 | No, fake provider only |
+| G3 | Shadow traffic with a report | Yes | No |
+| Bonus | MCP server | Yes, with the official MCP client | Needs no model |
+| Bonus | A/B routing | Yes | No |
+| Bonus | Hindi personal data | Yes | Needs no model |
 
 ## Where each requirement is
 
@@ -251,7 +254,7 @@ This project was built with Claude (Claude Opus 5.6 in Claude Code), directed by
 | 25 Dec | Planned the work and wrote the gateway, control plane, prompt registry, evals, dashboard and refund agent | Gave the brief, created the repository, asked Claude to run the build from setup to hosting, and chose Ollama as the main provider with Gemini second |
 | 25 Dec | Added shadow traffic, A/B routing, the MCP server and Hindi redaction. Load-tested the gateway and tuned it | |
 | 25 and 26 Dec | Tested against real Gemini and real Ollama. Fixed what that showed, and the wrong cache answers found while writing the docs | Supplied the Gemini key and a Mac running Ollama |
-| 27 Dec | Checked the history for secrets, added the read-only login, wrote ARCHITECTURE.md | Shared the submission checklist |
+| 27 Dec | Checked the history for secrets, added the read-only login, wrote ARCHITECTURE.md, prepared hosting and tested with real Gemini and Groq | Shared the submission checklist and the Mac those tests ran on |
 
 - **How it was split:** several Claude sessions worked in parallel on separate branches, and one coordinated them. That session decided to merge the pull requests, so no person reviewed the code line by line before it was merged.
 - **What Claude decided:** the technical design, and the refund policy, because the brief gives none.

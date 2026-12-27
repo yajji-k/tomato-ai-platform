@@ -145,6 +145,6 @@ The load generator shares those four cores, so part of the growth is the test it
 | Ollama | Refund agent only, with `qwen3:8b` on a laptop: 123 calls, median 6.3 s, slowest 18.4 s, none failed |
 | Refund agent on a real model | 13 of 13 chats in each of three runs on `qwen3:8b`. The fixes were tuned on these same chats, so unseen wording can still fail |
 | Evals, shadow and A/B on real models | **Not tested** |
-| Groq | Configured, **not tested** |
-| Public hosting | **Not done.** Docker Compose was run on a laptop with fake providers and with Ollama |
+| Gemini and Groq together | A scripted check of the running platform passed all 28 checks: chat, streaming, tools, each provider made to fail, limits, cache, redaction and one refund |
+| Public hosting | **Not done.** Docker Compose was run on a laptop with fake providers, with Ollama, and with Gemini and Groq |
 | Load test | Fake provider only |
