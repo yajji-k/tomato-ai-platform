@@ -84,6 +84,8 @@ Test hooks, only when `EVAL_HOOKS_ENABLED=true`, no auth:
 - `POST /api/eval/team`, optional `{"rpm", "budget_inr", "blocked_topics"}` → `{"api_key"}`
 - `GET /api/eval/providers` → `{"providers": [...]}`
 
+The front page is `/` and the judge's guide is `/guide`. `GET /api/guide`, no auth → `{"test_hooks", "reviewer_token", "providers"}`. `reviewer_token` is null unless `EVAL_HOOKS_ENABLED=true` and `REVIEWER_TOKEN` is set.
+
 Admin, `Authorization: Bearer $ADMIN_TOKEN`. `REVIEWER_TOKEN` also works for every `GET` here and gets a 403 for anything else:
 
 - `GET|POST /api/admin/teams`, `GET|PATCH|DELETE /api/admin/teams/{id}`

@@ -1,9 +1,12 @@
 """The reviewer login reads everything an admin can and changes nothing."""
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 from support import PORTS
 
+from tomato.control import ui
 from tomato.control.app import app
 from tomato.control.deps import require_admin
 
@@ -52,6 +55,24 @@ def test_every_admin_endpoint_checks_the_login():
     assert len(admin) > 30
     for route in admin:
         assert require_admin in [d.call for d in route.dependant.dependencies], route.path
+
+
+async def test_the_guide_gives_out_the_reviewer_login_only_with_the_test_hooks(
+    reviewer, monkeypatch
+):
+    root = f"http://127.0.0.1:{PORTS['control']}"
+    assert (await reviewer.get(f"{root}/guide")).status_code == 200
+    facts = (await reviewer.get(f"{root}/api/guide", headers={"Authorization": ""})).json()
+    assert facts == {
+        "test_hooks": True,
+        "reviewer_token": "test-reviewer",
+        "providers": ["alpha", "beta", "gamma"],
+    }
+    private = SimpleNamespace(eval_hooks=False, reviewer_token="test-reviewer")
+    monkeypatch.setattr(ui, "get_settings", lambda: private)
+    state = SimpleNamespace(registry=SimpleNamespace(names=[]))
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+    assert (await ui.guide_facts(request))["reviewer_token"] is None
 
 
 async def test_wrong_and_missing_tokens_are_refused(reviewer):

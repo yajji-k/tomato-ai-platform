@@ -15,6 +15,7 @@ button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
 button:disabled,input:disabled{opacity:.55;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:inherit}
 .soft{color:var(--soft);font-size:13px}
 main{flex:1;min-height:0}
 #pick{max-width:860px;margin:32px auto;padding:0 20px}
@@ -47,10 +48,11 @@ form button{background:var(--accent);border-color:var(--accent);color:#fff}
 </style>
 </head>
 <body>
-<header><h1>Tomato refunds</h1><span class="soft" id="who">Demo with made-up orders</span><button id="switch" hidden>Change customer</button></header>
+<header><h1>Tomato refunds</h1><span class="soft" id="who">Demo with made-up orders</span><button id="switch" hidden>Change customer</button><a href="/guide">Test guide</a></header>
 <main>
 <div id="pick"><h2>Choose a customer to chat as</h2>
-<p class="soft">Each chat starts with fresh orders. The refund rules are an assumed policy.</p><div id="personas"></div></div>
+<p class="soft">Each chat starts with fresh orders. The refund rules are an assumed policy.</p>
+<p class="soft">To test it: pick Asha, press a suggested message, and watch "Behind the scenes" for the model calls and tools. Then tick the box there to pretend the model provider is down, and send another message.</p><div id="personas"></div></div>
 <div id="desk" hidden>
   <section aria-label="Orders"><h2>Orders</h2><div id="orders"></div></section>
   <section id="chat" aria-label="Chat"><div id="log" role="log" aria-live="polite"></div><div id="tries"></div>
@@ -98,7 +100,7 @@ function showStep(s) {
   if (s.kind === 'model') {
     d.append(el('b', '', `Model: ${s.provider || 'unknown'}${s.model ? ' / ' + s.model : ''}`),
       el('div', 'soft', [`${(s.ms / 1000).toFixed(1)} s`, s.tokens && `${s.tokens} tokens`, s.fallback && 'used a fallback', s.prompt_version && `prompt v${s.prompt_version}`].filter(Boolean).join(', ')));
-    if (s.trace_id) { const t = el('div', 'soft', 'Trace '); t.append(el('code', '', s.trace_id)); d.append(t); }
+    if (s.trace_id) { const t = el('div', 'soft', 'Trace '); const a = el('a'); a.href = '/admin#/traces/' + encodeURIComponent(s.trace_id); a.target = '_blank'; a.append(el('code', '', s.trace_id)); t.append(a); d.append(t); }
     if (s.provider) { provider = s.provider; $('outage').hidden = false; $('outage').querySelector('span').textContent = `Pretend ${provider} is down for the next message`; }
   } else if (s.kind === 'tool') {
     const x = el('details'); x.append(el('summary', '', `Tool: ${s.name}${s.result.decision ? ', ' + s.result.decision : s.result.error ? ', error' : ''}`),

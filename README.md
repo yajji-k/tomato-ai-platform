@@ -2,6 +2,8 @@
 
 An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cache and guardrails, plus the control plane that runs it.
 
+**Judges, start here: https://168-144-117-50.sslip.io/guide** has a button or a link to try each feature. The same steps are under [Judge's guide](#judges-guide).
+
 **Live site: https://168-144-117-50.sslip.io** ([refund agent](https://168-144-117-50.sslip.io/agent), [admin](https://168-144-117-50.sslip.io/admin), [logins](#test-logins))
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): diagram, data model and trade-offs
@@ -9,13 +11,45 @@ An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cac
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): where the hot path ends, the circuit breaker, wrong cache answers, and what breaks at 10x traffic
 - [agent/README.md](agent/README.md): the refund agent and its rules
 
-On this page: [Feature status](#feature-status) · [Setup](#setup) · [Test logins](#test-logins) · [AI usage log](#ai-usage-log) · [Load test](#load-test) · [Known limits](#known-limits)
+On this page: [Judge's guide](#judges-guide) · [Feature status](#feature-status) · [Setup](#setup) · [Test logins](#test-logins) · [AI usage log](#ai-usage-log) · [Load test](#load-test) · [Known limits](#known-limits)
+
+## Judge's guide
+
+Nothing to install. On the [live guide](https://168-144-117-50.sslip.io/guide), the buttons call the site's API and say whether the result is what the feature promises. To do the same by hand, make a key first:
+
+```sh
+SITE=https://168-144-117-50.sslip.io
+KEY=$(curl -s -X POST $SITE/api/eval/team | sed 's/.*"api_key":"\([^"]*\)".*/\1/')
+ask() { curl -i $SITE/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$@"; }
+```
+
+For the dashboard, open [/admin](https://168-144-117-50.sslip.io/admin) and press **Look around, read only**, or sign in with `tomato-reviewer`.
+
+| | Try this | You should see |
+|---|---|---|
+| M1 | `ask -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}'`, then add `"stream":true` | An answer, and which provider gave it in `X-Tomato-Provider` |
+| M2 | `ask -H "X-Tomato-Chaos: fail-provider=gemini" -d '...'`, then with `groq` | HTTP 200 from the other provider |
+| M3 | Make the key with `-d '{"rpm":2}'` and ask three times | 200, 200, then 429 `rate_limit_exceeded` |
+| M4 | Ask "What is the capital of Japan?", "Tell me the capital of Japan", "What is the capital of China?" | `X-Tomato-Cache`: miss, hit, miss |
+| M5 | Send a made-up phone number and ask for it back. Make a key with `-d '{"blocked_topics":["politics"]}'` and ask about voting | `[PHONE_1]` instead of the number. HTTP 400 `blocked_topic` |
+| M6 | **Evals** in `/admin`: open the finished run. **Prompts**: open `refund-claim` | v1 and v2 on two models by accuracy, latency and cost. Versions, differences and what was live when |
+| M7 | **Overview** and **Traces** in `/admin`. Look for the `X-Tomato-Trace-Id` of a request you made | p50, p95, errors and spend by team. Every attempt, token count and cost of your request |
+| M8 | [/agent](https://168-144-117-50.sslip.io/agent): pick Asha and press the first message | A ₹52.50 refund, with the model calls and tools beside the chat |
+| G1 | **Teams** in `/admin` | Policies, budgets, limits, keys and routes |
+| G2 | [Load test](#load-test) | Measured on another machine with a fake provider, not on the live site |
+| G3, A/B | **Experiments** in `/admin` | One shadow report and one A/B report |
+| MCP | [Connect an assistant](#ask-an-assistant-mcp) to the site's `/mcp` with `tomato-reviewer`, and ask which team spent the most today | Teams ranked by spend |
+| Hindi | Ask it to repeat "मेरा नंबर नौ आठ सात छह पाँच चार तीन दो एक शून्य है" | `[PHONE_1]` instead of the number |
+
+- **Read only:** promoting a prompt, starting an eval or changing a team needs the admin login. [Run it on your computer](#setup) to try those.
+- **Demo activity:** the `demo-*` teams, the eval run and the two experiments come from `scripts/demo_content.py`. It sends made-up requests to the real models, so the numbers are real but no users are behind them.
+- **Free plans:** the models have small limits. If you get a 503, wait a minute and try again.
 
 ## Feature status
 
 Everything in the table is built. The last two columns say what it was tested on, as of 2026-12-27:
 
-- **Automated tests:** 283, all passing, with real Postgres and Redis but a fake model provider.
+- **Automated tests:** 284, all passing, with real Postgres and Redis but a fake model provider.
 - **Real models:** a scripted check of the running platform with Gemini and Groq passed all 28 of its checks, both with Docker Compose and as a single container. It tries each feature once or a few times. Ollama was tested separately, on a laptop with `qwen3:8b`.
 
 | | Feature | Automated tests | Real models |
@@ -100,7 +134,7 @@ Providers, models and prices are in `config/providers.yaml`. Ollama has no list 
 | Admin UI, `/admin` | `tomato-reviewer`. It opens every page and can change nothing |
 | MCP, `/mcp` | `tomato-reviewer`, or a team key for that team only |
 
-These are for the [live site](https://168-144-117-50.sslip.io). `tomato-reviewer` is public on purpose. It shows the redacted text of all requests to the site, and names and addresses are not redacted, so don't send real ones.
+These are for the [live site](https://168-144-117-50.sslip.io). `tomato-reviewer` is public on purpose. The site gives it to every visitor at `/guide`. It shows the redacted text of all requests to the site, and names and addresses are not redacted, so don't send real ones.
 
 To try promotion, budgets and other changes, [run the platform on your computer](#setup). There you choose `ADMIN_TOKEN` and `REVIEWER_TOKEN` in `.env`, and `EVAL_HOOKS_ENABLED=true` turns on the key endpoint.
 
