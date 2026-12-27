@@ -6,7 +6,7 @@ Every part of the platform builds on this file. Change it in the same commit as 
 
 | Service | Module | Port | Owns |
 |---|---|---|---|
-| Edge | `deploy/Caddyfile` | 8080 | One public address. `/v1/*` goes to the gateway, `/agent*` to the refund agent, everything else to the control plane |
+| Edge | `deploy/caddy/` | 8080 | One public address. `/v1/*` goes to the gateway, `/agent*` to the refund agent, everything else to the control plane |
 | Gateway (data plane) | `tomato.gateway.app` | 8000 | The hot path: auth, limits, guardrails, cache, routing, provider calls |
 | Control plane | `tomato.control.app` | 8001 | Teams, keys, budgets, routes, test hooks, prompt registry, admin UI, dashboard and the MCP server |
 | Trace worker | `tomato.worker.traces` | none | Moves trace events from Redis to Postgres |
