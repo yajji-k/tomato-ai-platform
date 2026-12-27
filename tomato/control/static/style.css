@@ -1,5 +1,4 @@
 :root {
-  color-scheme: light dark;
   --page: light-dark(#f9f9f9, #0b0b0b);
   --surface: light-dark(#ffffff, #191919);
   --ink: light-dark(#191919, #efefef);
@@ -12,7 +11,7 @@
   --series-2: light-dark(#f47230, #e76624);
   --track: light-dark(#cce3fd, #0e3d7e);
   --good: #0aac23;
-  --warning: #fbb315;
+  --warning: light-dark(#c27c00, #fbb315);
   --critical: #dc3c3d;
   --link: light-dark(#1b64be, #6aabf1);
 }
@@ -45,6 +44,7 @@ p { margin: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(45%, 200px), 1fr)); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px 0; }
 .tile { padding: 10px 16px; }
 .tile span { color: var(--ink-2); display: block; font-size: 13px; }
+.tile span .term { display: inline; }
 .tile b { font-size: 24px; font-weight: 620; line-height: 1.3; }
 
 button, select, input, textarea { font: inherit; color: inherit; }
@@ -61,6 +61,7 @@ textarea.code, pre { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, 
 .row > select, .row > input { width: auto; }
 label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); align-content: start; }
 label > * { color: var(--ink); font-size: 14px; }
+label > .term { color: inherit; font-size: inherit; justify-self: start; }
 label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; }
 form { display: grid; gap: 14px; }
 .fields { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
@@ -121,7 +122,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .4); }
 @media (max-width: 700px) {
   #bar { padding: 8px 14px; gap: 6px 12px; flex-wrap: wrap; }
   nav { order: 3; flex-basis: 100%; }
-  #signout { margin-left: auto; }
+  #bar theme-switch { margin-left: auto; }
   main { padding: 16px 14px 48px; }
 }
 

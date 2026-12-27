@@ -7,12 +7,12 @@ import { evals, runDetail } from "./evals.js";
 import { experimentDetail, experiments } from "./experiments.js";
 
 const SECTIONS = {
-  overview: { title: "Overview", list: overview },
-  traces: { title: "Traces", list: traces, detail: traceDetail },
-  teams: { title: "Teams", list: teams, detail: teamDetail },
-  prompts: { title: "Prompts", list: prompts, detail: promptDetail },
-  evals: { title: "Evals", list: evals, detail: runDetail },
-  experiments: { title: "Experiments", list: experiments, detail: experimentDetail },
+  overview: { title: "Overview", list: overview, tip: "Spend, speed, errors and provider health at a glance." },
+  traces: { title: "Traces", list: traces, detail: traceDetail, tip: "Every request, one by one: who answered, how long it took and what it cost." },
+  teams: { title: "Teams", list: teams, detail: teamDetail, tip: "Each product team's API keys, budgets, limits and routing policy." },
+  prompts: { title: "Prompts", list: prompts, detail: promptDetail, tip: "The instructions given to models, with versions. Shows which one is live." },
+  evals: { title: "Evals", list: evals, detail: runDetail, tip: "Tests that compare prompt versions and models on accuracy, speed and cost." },
+  experiments: { title: "Experiments", list: experiments, detail: experimentDetail, tip: "Try another model on real traffic: shadow runs and A/B tests." },
 };
 // Shown to someone signed in with the read-only reviewer login.
 const HINTS = {
@@ -41,20 +41,20 @@ async function show() {
   bar.hidden = false;
   document.title = `${SECTIONS[key].title} · Tomato AI Platform`;
   nav.replaceChildren(...Object.entries(SECTIONS).map(([k, v]) =>
-    h("a", { href: `#/${k}`, "aria-current": k === key ? "page" : null }, v.title)));
+    h("a", { href: `#/${k}`, "aria-current": k === key ? "page" : null, "data-tip": v.tip }, v.title)));
   const root = h("div", { class: "view" });
   const facts = await guide();
   const readOnly = token.get() === facts.reviewer_token;
   main.replaceChildren(...(readOnly ? [h("aside", { class: "hint" },
-    h("span", {}, h("b", {}, "Read-only login. "), HINTS[key], " Buttons that change things are refused."),
+    h("span", {}, h("b", {}, "Read-only login. "), HINTS[key], " Buttons that change things are refused. Hover over, tab to or tap a dotted word to see what it means."),
     h("a", { href: "/guide" }, "Open the guide"))] : []), root);
   const own = timers;
   const ctx = {
     root,
     params: new URLSearchParams(search),
-    // Repeats work while this view is open and the tab is visible.
+    // Repeats work while this view is open, the tab is visible and no explanation is showing.
     every: (ms, work) => {
-      if (own === timers) timers.push(setInterval(() => document.hidden || work().catch(() => {}), ms));
+      if (own === timers) timers.push(setInterval(() => document.hidden || document.querySelector("[aria-describedby=explain]") || work().catch(() => {}), ms));
     },
     // Changes the filters in the address, so a view can be linked to.
     go: (params) => {
@@ -87,7 +87,7 @@ async function signIn() {
       document.getElementById("toast").hidden = true;
       show();
     }),
-  }, h("h1", {}, "Tomato AI Platform"), field("Admin or reviewer token", input), h("button", { class: "main" }, "Sign in"),
+  }, h("div", { class: "head" }, h("h1", {}, "Tomato AI Platform"), h("theme-switch")), field("Admin or reviewer token", input, "The admin token can change everything. The reviewer token can look at everything and change nothing."), h("button", { class: "main" }, "Sign in"),
     reviewer && h("p", { class: "sub" }, "Only looking? No token needed."),
     reviewer && h("button", { type: "button", onclick: () => { token.set(reviewer); show(); } }, "Look around, read only")));
   input.focus();

@@ -4,9 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato refunds</title>
+<link rel="icon" href="/admin/icon.svg">
+<!-- The switch and the explanations are the platform's. On its own, without the control plane, the page works without them. -->
+<link rel="stylesheet" href="/admin/shared.css">
+<script src="/admin/theme.js"></script>
+<script src="/admin/tips.js" defer></script>
 <style>
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1f1d1a;--soft:#6a655d;--line:#dedad2;--accent:#c22f1d;--ok:#1d6b3f;--okbg:#e6f2ea;--warn:#7d4a00;--warnbg:#fbefd9}
-@media(prefers-color-scheme:dark){:root{--bg:#191816;--card:#23211e;--ink:#eeebe5;--soft:#a8a298;--line:#3a3732;--accent:#e2553f;--ok:#8fd3a9;--okbg:#1d3325;--warn:#edc07c;--warnbg:#3a2c14}}
+:root{--bg:light-dark(#f6f5f2,#191816);--card:light-dark(#fff,#23211e);--ink:light-dark(#1f1d1a,#eeebe5);--soft:light-dark(#6a655d,#a8a298);--line:light-dark(#dedad2,#3a3732);--accent:light-dark(#c22f1d,#e2553f);--fill:light-dark(#c22f1d,#a83321);--ok:light-dark(#1d6b3f,#8fd3a9);--okbg:light-dark(#e6f2ea,#1d3325);--warn:light-dark(#7d4a00,#edc07c);--warnbg:light-dark(#fbefd9,#3a2c14)}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
@@ -27,14 +31,14 @@ main{flex:1;min-height:0}
 #chat{display:flex;flex-direction:column;padding:0!important;overflow:hidden!important}
 #log{flex:1;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:80%;padding:9px 13px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);align-self:flex-start}
-.msg.user{align-self:flex-end;background:var(--accent);border-color:var(--accent);color:#fff}
-@media(prefers-color-scheme:dark){.msg.user{background:#a83321;border-color:#a83321}}
+.msg.user{align-self:flex-end;background:var(--fill);border-color:var(--fill);color:#fff}
 .note{padding:9px 13px;border-radius:8px;background:var(--okbg);color:var(--ok)}
 .note.person{background:var(--warnbg);color:var(--warn)}
 #tries{display:flex;gap:8px;flex-wrap:wrap;padding:0 20px 10px}#tries button{font-size:13px;padding:5px 10px;text-align:left}
 form{display:flex;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
 form input{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
-form button{background:var(--accent);border-color:var(--accent);color:#fff}
+form button{background:var(--fill);border-color:var(--fill);color:#fff}
+header theme-switch{margin-left:auto}
 .order{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:10px 12px;margin-bottom:10px}
 .order ul{margin:6px 0;padding:0;list-style:none}
 .step{border-bottom:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere}
@@ -48,23 +52,25 @@ form button{background:var(--accent);border-color:var(--accent);color:#fff}
 </style>
 </head>
 <body>
-<header><h1>Tomato refunds</h1><span class="soft" id="who">Demo with made-up orders</span><button id="switch" hidden>Change customer</button><a href="/guide">Test guide</a></header>
+<header><h1>Tomato refunds</h1><span class="soft" id="who">Demo with made-up orders</span><button id="switch" data-tip="Start again as someone else, with fresh orders." hidden>Change customer</button><a href="/guide" data-tip="The judge's guide: every feature of the platform, with a button to try it.">Test guide</a><theme-switch></theme-switch></header>
 <main>
 <div id="pick"><h2>Choose a customer to chat as</h2>
-<p class="soft">Each chat starts with fresh orders. The refund rules are an assumed policy.</p>
+<p class="soft">Each chat starts with fresh orders. The <span class="term" tabindex="0" data-tip="For example: 10% back when an order is over 30 minutes late, 25% when it is over an hour late. The rules are in code, so nothing said in the chat can change them.">refund rules</span> are an assumed policy.</p>
 <p class="soft">To test it: pick Asha, press a suggested message, and watch "Behind the scenes" for the model calls and tools. Then tick the box there to pretend the model provider is down, and send another message.</p><div id="personas"></div></div>
 <div id="desk" hidden>
-  <section aria-label="Orders"><h2>Orders</h2><div id="orders"></div></section>
+  <section aria-label="Orders"><h2><span class="term" tabindex="0" data-tip="This customer's made-up orders. A refund shows up here as soon as it is made.">Orders</span></h2><div id="orders"></div></section>
   <section id="chat" aria-label="Chat"><div id="log" role="log" aria-live="polite"></div><div id="tries"></div>
     <form id="form"><input id="text" maxlength="2000" autocomplete="off" aria-label="Your message" placeholder="What went wrong with your order?"><button>Send</button></form></section>
-  <section aria-label="Behind the scenes"><h2>Behind the scenes</h2>
-    <label id="outage" class="soft" hidden><input type="checkbox" id="fail"> <span></span></label>
+  <section aria-label="Behind the scenes"><h2><span class="term" tabindex="0" data-tip="Each step the agent takes to answer. A real customer would not see this.">Behind the scenes</span></h2>
+    <label id="outage" class="soft" hidden><input type="checkbox" id="fail"> <span class="term" data-tip="A fire drill: the gateway treats this provider as broken, and another one should answer. The customer should notice nothing."></span></label>
     <div id="cost" class="soft"></div><div id="steps"></div></section>
 </div>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const term = (e, tip) => { e.classList.add('term'); e.tabIndex = 0; e.dataset.tip = tip; return e; };
+const head = (text, tip) => { const b = el('b'); b.append(term(el('span', '', text), tip)); return b; };
 const inr = n => new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(n);
 let session, provider, shown;
 
@@ -88,31 +94,41 @@ function showOrders(orders) {
   }));
 }
 
+const noted = (cls, text, tip) => { const n = el('div', cls); n.append(term(el('span', '', text), tip)); return n; };
+
 function showOutcomes(d) {   // straight from the database, whatever the model said
-  d.refunds.slice(shown.refunds).forEach(r => $('log').append(el('div', 'note', `Refund made: ${inr(r.amount_inr)} to your ${r.refund_to}, order ${r.order_id}`)));
-  d.escalations.slice(shown.escalations).forEach(e => $('log').append(el('div', 'note person', `Sent to a person${e.order_id ? ', order ' + e.order_id : ''}`)));
+  d.refunds.slice(shown.refunds).forEach(r => $('log').append(noted('note', `Refund made: ${inr(r.amount_inr)} to your ${r.refund_to}, order ${r.order_id}`, 'Read from the database, not from what the AI said. Code worked out the amount.')));
+  d.escalations.slice(shown.escalations).forEach(e => $('log').append(noted('note person', `Sent to a person${e.order_id ? ', order ' + e.order_id : ''}`, 'The rules say a human must decide this one, for example because the amount is high.')));
   shown = {refunds: d.refunds.length, escalations: d.escalations.length};
   $('log').lastElementChild?.scrollIntoView({block: 'end'});
 }
 
+const TOOLS = {
+  list_orders: 'Looks up the orders of this customer in the database.',
+  check_refund: 'Asks the refund rules whether a claim would be paid, and how much. No money moves.',
+  issue_refund: 'Asks for the refund. Code checks the rules again and sets the amount, not the AI.',
+  escalate_to_human: 'Hands the case to a person, with a short summary.',
+};
+
 function showStep(s) {
   const d = el('div', 'step');
   if (s.kind === 'model') {
-    d.append(el('b', '', `Model: ${s.provider || 'unknown'}${s.model ? ' / ' + s.model : ''}`),
+    d.append(head(`Model: ${s.provider || 'unknown'}${s.model ? ' / ' + s.model : ''}`, 'One call to an AI model through the gateway. The model decides what to do next, or writes the reply.'),
       el('div', 'soft', [`${(s.ms / 1000).toFixed(1)} s`, s.tokens && `${s.tokens} tokens`, s.fallback && 'used a fallback', s.prompt_version && `prompt v${s.prompt_version}`].filter(Boolean).join(', ')));
-    if (s.trace_id) { const t = el('div', 'soft', 'Trace '); const a = el('a'); a.href = '/admin#/traces/' + encodeURIComponent(s.trace_id); a.target = '_blank'; a.append(el('code', '', s.trace_id)); t.append(a); d.append(t); }
+    if (s.trace_id) { const t = el('div', 'soft', 'Trace '); const a = el('a'); a.href = '/admin#/traces/' + encodeURIComponent(s.trace_id); a.target = '_blank'; a.dataset.tip = 'Open the full record of this call in the dashboard: tokens, cost and every provider tried.'; a.append(el('code', '', s.trace_id)); t.append(a); d.append(t); }
     if (s.provider) { provider = s.provider; $('outage').hidden = false; $('outage').querySelector('span').textContent = `Pretend ${provider} is down for the next message`; }
   } else if (s.kind === 'tool') {
-    const x = el('details'); x.append(el('summary', '', `Tool: ${s.name}${s.result.decision ? ', ' + s.result.decision : s.result.error ? ', error' : ''}`),
-      el('pre', '', `${typeof s.arguments === 'string' ? s.arguments : JSON.stringify(s.arguments)}\n\n${JSON.stringify(s.result, null, 2)}`)); d.append(x);
-  } else if (s.kind === 'check') d.append(el('b', '', 'Reply held back'), el('div', 'soft', s.problem));
-  else d.append(el('b', '', 'Gateway error'), el('div', 'soft', `${s.status} ${s.code}`));
+    const x = el('details'); const sum = el('summary', '', `Tool: ${s.name}${s.result.decision ? ', ' + s.result.decision : s.result.error ? ', error' : ''}`);
+    sum.dataset.tip = TOOLS[s.name] ?? 'A function the agent can use. Open it to see what went in and what came out.';
+    x.append(sum, el('pre', '', `${typeof s.arguments === 'string' ? s.arguments : JSON.stringify(s.arguments)}\n\n${JSON.stringify(s.result, null, 2)}`)); d.append(x);
+  } else if (s.kind === 'check') d.append(head('Reply held back', 'Code compares each reply with what really happened. This one did not match, so the customer never saw it.'), el('div', 'soft', s.problem));
+  else d.append(head('Gateway error', 'The gateway could not get an answer from any model, or refused the call.'), el('div', 'soft', `${s.status} ${s.code}`));
   $('steps').append(d); d.scrollIntoView({block: 'nearest'});
 }
 
 async function showCost() {
   const {traces} = await (await api(`/sessions/${session}/traces`)).json();
-  if (traces.length) $('cost').textContent = `${traces.length} traced calls, ₹${traces.reduce((a, t) => a + t.cost_inr, 0).toFixed(4)} in total`;
+  if (traces.length) term($('cost'), 'What this whole chat has cost so far, from the gateway\'s own records.').textContent = `${traces.length} traced calls, ₹${traces.reduce((a, t) => a + t.cost_inr, 0).toFixed(4)} in total`;
 }
 
 function open(d, tries) {
@@ -120,7 +136,7 @@ function open(d, tries) {
   $('log').replaceChildren(); $('steps').replaceChildren(); $('cost').textContent = ''; $('outage').hidden = true; $('fail').checked = false;
   $('who').textContent = `Chatting as ${d.customer.name}`; $('pick').hidden = true; $('desk').hidden = false; $('switch').hidden = false;
   showOrders(d.orders); d.messages.forEach(m => bubble(m.role, m.content)); d.steps.forEach(showStep); showOutcomes(d);
-  $('tries').replaceChildren(...tries.map(t => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { b.remove(); send(t); }; return b; }));
+  $('tries').replaceChildren(...tries.map(t => { const b = el('button', '', t); b.type = 'button'; b.dataset.tip = 'A message to try. Press it to send it.'; b.onclick = () => { b.remove(); send(t); }; return b; }));
   if (d.steps.length) showCost().catch(() => {});
 }
 
@@ -151,6 +167,7 @@ $('switch').onclick = () => { session = null; history.replaceState(null, '', loc
 (async () => {
   const {personas} = await (await api('/personas')).json();
   $('personas').append(...personas.map(p => { const b = el('button'); b.append(el('b', '', p.name), el('span', 'soft', p.about));
+    b.dataset.tip = `Chat as ${p.name}. Every customer shows a different refund case.`;
     b.onclick = async () => { try { open(await (await post('/sessions', {persona: p.id})).json(), p.try); } catch (e) { $('who').textContent = e.message; } }; return b; }));
   if (location.hash.length > 1) { try { const d = await (await api('/sessions/' + encodeURIComponent(location.hash.slice(1)))).json(); open(d, []); } catch { history.replaceState(null, '', location.pathname); } }
 })();

@@ -1,4 +1,5 @@
 // Small DOM and formatting helpers. Text always goes in as text nodes, never as HTML.
+import { STATES } from "./terms.js";
 
 export function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -13,6 +14,11 @@ export function h(tag, props = {}, ...children) {
   node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
+
+/** A word with an explanation, which tips.js shows on hover, focus or tap. */
+export const term = (text, tip) => (tip ? h("span", { class: "term", tabIndex: 0, "data-tip": tip }, text) : text);
+// In a label there is no stop of its own for Tab: the explanation shows when its field gets the focus.
+const labelText = (text, tip) => (tip ? h("span", { class: "term", "data-tip": tip }, text) : text);
 
 const TOKEN = "tomato-admin-token";
 export const token = {
@@ -78,6 +84,8 @@ export function dialog(title, ...content) {
   box.addEventListener("close", () => box.remove());
   document.body.append(box);
   box.showModal();
+  // Not an explained word, which would otherwise come first.
+  box.querySelector("input, select, textarea, button")?.focus();
   return box;
 }
 
@@ -91,19 +99,19 @@ export function confirmDelete(what, consequence, work) {
   );
 }
 
-export const field = (label, input) => h("label", {}, label, input);
-export const check = (label, props) => h("label", { class: "check" }, h("input", { type: "checkbox", ...props }), label);
+export const field = (label, input, tip) => h("label", {}, labelText(label, tip), input);
+export const check = (label, props, tip) => h("label", { class: "check" }, h("input", { type: "checkbox", ...props }), labelText(label, tip));
 export function select(options, value, props = {}) {
   const node = h("select", props, options.map(([v, text]) => h("option", { value: v }, text ?? v)));
   node.value = value ?? options[0]?.[0] ?? "";
   return node;
 }
 
-// columns: [heading, cell(row), class]
+// columns: [heading, cell(row), class, explanation]
 export function table(columns, rows, empty = "Nothing here yet.") {
   if (!rows.length) return h("p", { class: "empty" }, empty);
   return h("div", { class: "scroll" }, h("table", {},
-    h("thead", {}, h("tr", {}, columns.map(([name, , cls]) => h("th", { class: cls, scope: "col" }, name)))),
+    h("thead", {}, h("tr", {}, columns.map(([name, , cls, tip]) => h("th", { class: cls, scope: "col" }, term(name, tip))))),
     h("tbody", {}, rows.map((row) => h("tr", {}, columns.map(([, cell, cls]) => {
       const content = cell(row);
       return content instanceof HTMLTableCellElement ? content : h("td", { class: cls }, content ?? "–");
@@ -134,4 +142,5 @@ export const fmt = {
 };
 
 const LEVEL = { ok: "good", done: "good", closed: "good", running: "good", error: "critical", failed: "critical", open: "critical", blocked: "warning", rate_limited: "warning", budget_exceeded: "warning", half_open: "warning", cancelled: "" };
-export const tag = (state, text = state.replaceAll("_", " ")) => h("span", { class: `tag ${LEVEL[state] ?? ""}` }, text);
+const plain = (state) => state.replaceAll("_", " ");
+export const tag = (state, text = plain(state)) => h("span", { class: `tag ${LEVEL[state] ?? ""}`, "data-tip": text === plain(state) ? STATES[state] : null }, text);
