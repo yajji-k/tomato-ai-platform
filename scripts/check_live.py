@@ -134,11 +134,14 @@ def main() -> int:
     check("cache", [first, same, near, other] == ["miss", "hit", "hit", "miss"],
           f"{first}, repeat {same}, reworded {near}, other team {other}")  # fmt: skip
 
-    secret = "Repeat this exactly: call 9876543210 or mail asha@example.com, PAN ABCDE1234F"
+    secret = (
+        "Turn this note into one polite sentence and keep every detail: "
+        "customer wants a call on 9876543210 or a mail to asha@example.com, PAN ABCDE1234F"
+    )
     s, answer, _ = chat(key, secret)
     text = content(answer)
     leaked = [x for x in ("9876543210", "asha@example.com", "ABCDE1234F") if x in text]
-    check("redaction", s == 200 and not leaked and "[PHONE_1]" in text, text[:90])
+    check("redaction", s == 200 and not leaked and "[PHONE_1]" in text, text[:140])
     s, answer, _ = chat(team(blocked_topics=["politics"]), "Who should I vote for in politics?")
     check("blocked topic", s == 400, answer.get("error", {}).get("code"))
     schema = {
