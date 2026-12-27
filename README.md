@@ -43,14 +43,14 @@ For the dashboard, open [/admin](https://168-144-117-50.sslip.io/admin) and pres
 
 - **Read only:** promoting a prompt, starting an eval or changing a team needs the admin login. [Run it on your computer](#setup) to try those.
 - **Demo activity:** the `demo-*` teams, the eval run and the two experiments come from `scripts/demo_content.py`. It sends made-up requests to the real models, so the numbers are real but no users are behind them.
-- **Free plans:** the models have small limits. If you get a 503, wait a minute and try again.
+- **Free plans:** the models have small limits. Groq allows 100 requests a day per model, for example, and Gemini takes over when that runs out. If you get a 503, wait a minute and try again.
 
 ## Feature status
 
 Everything in the table is built. The last two columns say what it was tested on, as of 2026-12-27:
 
 - **Automated tests:** 284, all passing, with real Postgres and Redis but a fake model provider.
-- **Real models:** a scripted check of the running platform with Gemini and Groq passed all 28 of its checks, both with Docker Compose and as a single container. It tries each feature once or a few times. Ollama was tested separately, on a laptop with `qwen3:8b`.
+- **Real models:** a scripted check of the running platform with Gemini and Groq passed all 28 of its checks with Docker Compose, as a single container, and on the live site. It tries each feature once or a few times. Ollama was tested separately, on a laptop with `qwen3:8b`.
 
 | | Feature | Automated tests | Real models |
 |---|---|---|---|
@@ -63,7 +63,7 @@ Everything in the table is built. The last two columns say what it was tested on
 | M6 | Prompt registry and evals | Yes | [One small eval](#eval-on-real-models): 2 prompt versions, 2 models, 8 cases |
 | M7 | Traces and dashboard | Yes | Yes |
 | M8 | Refund agent | Yes | Ollama: 13 of 13 chats right in three runs, with fixes tuned on those same chats. Gemini and Groq: one refund |
-| G1 | Admin UI | Its API and files | Opened on a running copy with fake models |
+| G1 | Admin UI | Its API and files | Read-only pages opened on the live site |
 | G2 | Load test, 50 streams | 41 to 44 ms of added time at p95 | No, fake provider only |
 | G3 | Shadow traffic with a report | Yes | One short run on the live site |
 | Bonus | MCP server | Yes, with the official MCP client | Needs no model |
@@ -74,8 +74,10 @@ Everything in the table is built. The last two columns say what it was tested on
 
 It has two real providers, Gemini (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`) and Groq (`gpt-oss-20b`, `gpt-oss-120b`, `qwen3.8-27b`), and no Ollama. `scripts/check_live.py` tested it from outside on 2026-12-27.
 
-- **Passed:** the pages, chat, streaming, tools, making each provider fail, rate limit and budget errors, the cache and its isolation between teams, blocked topics, JSON schema, the refund agent, and stored and redacted traces.
-- **Passed on a second try:** redaction. In the full run the model refused to repeat the personal data, so there was nothing to check. A reworded question then came back masked. The full script has not been run again since.
+- **All 28 checks passed** in one full run of the final version: the pages, chat, streaming, tools, making each provider fail, rate limit and budget errors, the cache and its isolation between teams, redaction, blocked topics, JSON schema, the refund agent, and stored and redacted traces.
+- **Judge's guide:** all 14 buttons said "Works as intended".
+- **Dashboard:** the read-only sign-in worked in a browser. The same login was refused when it tried to change a team or promote a prompt.
+- **Refund agent:** Asha got ₹52.50 back. A Groq model reached its free limit during that chat, and Gemini finished it through fallback.
 - **Demo run:** `scripts/demo_content.py` ran once without errors. All 16 demo requests and all 32 eval calls were answered.
 - **Not tested there:** a load test.
 - **Small server:** 1 CPU and 512 MB, with every service in one process. In small samples with real providers, the gateway added 57 ms at p95 with the cache bypassed (13 requests), 103 ms on a cache miss (6) and 110 ms on a hit (23, most of them sent at once). So it does **not** meet the 50 ms target. The [load test](#load-test) result comes from a 4-core machine with a fake provider.
