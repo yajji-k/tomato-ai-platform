@@ -60,14 +60,14 @@ Everything in the table is built. The last two columns say what it was tested on
 | M3 | Budgets and rate limits | Yes | Yes. Token counts compared with Gemini's |
 | M4 | Semantic cache | Yes | One repeat, one rewording and one other team |
 | M5 | Redaction, blocked topics, JSON schema output | Yes | Yes. The repair retry only in automated tests |
-| M6 | Prompt registry and evals | Yes | **No eval has been run on real models yet** |
+| M6 | Prompt registry and evals | Yes | [One small eval](#eval-on-real-models): 2 prompt versions, 2 models, 8 cases |
 | M7 | Traces and dashboard | Yes | Yes |
 | M8 | Refund agent | Yes | Ollama: 13 of 13 chats right in three runs, with fixes tuned on those same chats. Gemini and Groq: one refund |
 | G1 | Admin UI | Its API and files | Opened on a running copy with fake models |
 | G2 | Load test, 50 streams | 41 to 44 ms of added time at p95 | No, fake provider only |
-| G3 | Shadow traffic with a report | Yes | No |
+| G3 | Shadow traffic with a report | Yes | One short run on the live site |
 | Bonus | MCP server | Yes, with the official MCP client | Needs no model |
-| Bonus | A/B routing | Yes | No |
+| Bonus | A/B routing | Yes | One short run of 8 requests on the live site, too few to compare models |
 | Bonus | Hindi personal data | Yes | Needs no model |
 
 ### On the live site
@@ -76,8 +76,22 @@ It has two real providers, Gemini (`gemini-3.1-flash-lite`, `gemini-3.5-flash-li
 
 - **Passed:** the pages, chat, streaming, tools, making each provider fail, rate limit and budget errors, the cache and its isolation between teams, blocked topics, JSON schema, the refund agent, and stored and redacted traces.
 - **Passed on a second try:** redaction. In the full run the model refused to repeat the personal data, so there was nothing to check. A reworded question then came back masked. The full script has not been run again since.
-- **Not tested there:** evals, shadow traffic and A/B routing on real models, and a load test.
+- **Demo run:** `scripts/demo_content.py` ran once without errors. All 16 demo requests and all 32 eval calls were answered.
+- **Not tested there:** a load test.
 - **Small server:** 1 CPU and 512 MB, with every service in one process. In small samples with real providers, the gateway added 57 ms at p95 with the cache bypassed (13 requests), 103 ms on a cache miss (6) and 110 ms on a hit (23, most of them sent at once). So it does **not** meet the 50 ms target. The [load test](#load-test) result comes from a 4-core machine with a fake provider.
+
+### Eval on real models
+
+Run on the live site on 2026-12-27: the prompt `refund-claim` on `refund-claims-short`, 8 made-up complaints.
+
+| Prompt | Model | Passed | p50 | p95 | Average cost per case |
+|---|---|---|---|---|---|
+| v1 | `gemini-3.1-flash-lite` | 5 of 8 | 955 ms | 3,206 ms | ₹0.0064 |
+| v2 | `gemini-3.1-flash-lite` | 6 of 8 | 736 ms | 2,671 ms | ₹0.0112 |
+| v1 | `gpt-oss-20b` on Groq | 5 of 8 | 400 ms | 480 ms | ₹0.0067 |
+| v2 | `gpt-oss-20b` on Groq | 7 of 8 | 389 ms | 606 ms | ₹0.0100 |
+
+Version 2 passed more cases on both models and cost more. Eight cases are a hint and not proof, so nothing was promoted.
 
 ## Where each requirement is
 

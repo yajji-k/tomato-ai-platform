@@ -144,7 +144,7 @@ The load generator shares those four cores, so part of the growth is the test it
 | Gemini | Tested with the real API: plain, streamed, tools, JSON schema, fallback and token counts |
 | Ollama | Refund agent only, with `qwen3:8b` on a laptop: 123 calls, median 6.3 s, slowest 18.4 s, none failed |
 | Refund agent on a real model | 13 of 13 chats in each of three runs on `qwen3:8b`. The fixes were tuned on these same chats, so unseen wording can still fail |
-| Evals, shadow and A/B on real models | **Not tested** |
+| Evals, shadow and A/B on real models | One small run of each on the live site. [The eval](../README.md#eval-on-real-models) has 8 cases per row, too few to prove a difference |
 | Gemini and Groq together | A scripted check of the running platform passed all 28 checks: chat, streaming, tools, each provider made to fail, limits, cache, redaction and one refund |
 | Live site | On 1 CPU and 512 MB, in one process, with Gemini and Groq. Checked from outside, see [the README](../README.md#on-the-live-site). The gateway added 57 to 110 ms at p95 in small samples, so the 50 ms target is **not met** there |
 | Load test | Fake provider only |
