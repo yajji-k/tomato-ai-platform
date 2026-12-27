@@ -1,4 +1,4 @@
-import { api, field, h, toast, token, act } from "./lib.js";
+import { api, field, guide, h, toast, token, act } from "./lib.js";
 import { overview } from "./overview.js";
 import { traceDetail, traces } from "./traces.js";
 import { teamDetail, teams } from "./teams.js";
@@ -13,6 +13,15 @@ const SECTIONS = {
   prompts: { title: "Prompts", list: prompts, detail: promptDetail },
   evals: { title: "Evals", list: evals, detail: runDetail },
   experiments: { title: "Experiments", list: experiments, detail: experimentDetail },
+};
+// Shown to someone signed in with the read-only reviewer login.
+const HINTS = {
+  overview: "Latency, errors, cache hits and spend by team. The provider table at the bottom shows each circuit breaker. Teams named eval-… come from the test guide and automated tests.",
+  traces: "One row per request. Open one to see every provider attempt, the tokens, the cost in ₹, and the text with personal data already replaced. Run something from the guide, then press Refresh.",
+  teams: "Each team has a routing policy, ₹ and token budgets, a rate limit, blocked topics and cache settings. Tick the box to include the test teams.",
+  prompts: "Open a prompt to compare versions line by line and see which one is live. Promoting one takes effect without a deploy; the history shows each move.",
+  evals: "A run tries prompt versions against models on the same cases. Open one to compare accuracy, latency and cost, then click a case to read the answer.",
+  experiments: "A shadow run copies requests to a candidate model without touching users. An A/B test lets it answer a share. Open one for its report.",
 };
 const bar = document.getElementById("bar");
 const nav = document.getElementById("nav");
@@ -34,7 +43,11 @@ async function show() {
   nav.replaceChildren(...Object.entries(SECTIONS).map(([k, v]) =>
     h("a", { href: `#/${k}`, "aria-current": k === key ? "page" : null }, v.title)));
   const root = h("div", { class: "view" });
-  main.replaceChildren(root);
+  const facts = await guide();
+  const readOnly = token.get() === facts.reviewer_token;
+  main.replaceChildren(...(readOnly ? [h("aside", { class: "hint" },
+    h("span", {}, h("b", {}, "Read-only login. "), HINTS[key], " Buttons that change things are refused."),
+    h("a", { href: "/guide" }, "Open the guide"))] : []), root);
   const own = timers;
   const ctx = {
     root,
@@ -57,8 +70,9 @@ async function show() {
   }
 }
 
-function signIn() {
+async function signIn() {
   bar.hidden = true;
+  const { reviewer_token: reviewer } = await guide();
   const input = h("input", { type: "password", autocomplete: "current-password", required: true });
   main.replaceChildren(h("form", {
     class: "login panel",
@@ -73,7 +87,9 @@ function signIn() {
       document.getElementById("toast").hidden = true;
       show();
     }),
-  }, h("h1", {}, "Tomato AI Platform"), field("Admin token (ADMIN_TOKEN on the server)", input), h("button", { class: "main" }, "Sign in")));
+  }, h("h1", {}, "Tomato AI Platform"), field("Admin or reviewer token", input), h("button", { class: "main" }, "Sign in"),
+    reviewer && h("p", { class: "sub" }, "Only looking? No token needed."),
+    reviewer && h("button", { type: "button", onclick: () => { token.set(reviewer); show(); } }, "Look around, read only")));
   input.focus();
 }
 

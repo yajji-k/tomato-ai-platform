@@ -2,21 +2,96 @@
 
 An OpenAI-compatible LLM gateway with routing, fallback, budgets, a semantic cache and guardrails, plus the control plane that runs it.
 
+**Judges, start here: https://168-144-117-50.sslip.io/guide** has a button or a link to try each feature. The same steps are under [Judge's guide](#judges-guide).
+
+**Live site: https://168-144-117-50.sslip.io** ([refund agent](https://168-144-117-50.sslip.io/agent), [admin](https://168-144-117-50.sslip.io/admin), [logins](#test-logins))
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): diagram, data model and trade-offs
 - [CONTRACT.md](CONTRACT.md): services, tables, APIs, headers, error codes and events
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): where the hot path ends, the circuit breaker, wrong cache answers, and what breaks at 10x traffic
 - [agent/README.md](agent/README.md): the refund agent and its rules
 
-**Status, 2026-12-25.** All features below are built, and 272 tests pass against real Postgres and Redis with fake providers. Gemini was also tested with its real API. The refund agent was tested on a laptop with `qwen3:8b` on Ollama: 13 of 13 chats settled correctly in three runs, at about 6 s a model call. Not tested yet: evals and experiments on real models. There is no public deployment yet.
+On this page: [Judge's guide](#judges-guide) · [Feature status](#feature-status) · [Setup](#setup) · [Test logins](#test-logins) · [AI usage log](#ai-usage-log) · [Load test](#load-test) · [Known limits](#known-limits)
 
+## Judge's guide
+
+Nothing to install. On the [live guide](https://168-144-117-50.sslip.io/guide), the buttons call the site's API and say whether the result is what the feature promises. To do the same by hand, make a key first:
+
+```sh
+SITE=https://168-144-117-50.sslip.io
+KEY=$(curl -s -X POST $SITE/api/eval/team | sed 's/.*"api_key":"\([^"]*\)".*/\1/')
+ask() { curl -i $SITE/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$@"; }
 ```
-apps, refund agent ──► gateway ──► Ollama, Gemini, Groq
-                        │   │
-     limits, breakers,  │   └─ traces ─► Redis stream ─► trace worker ─► Postgres
-     exact cache: Redis ┘                                                   ▲
-     keys, embeddings: Postgres                                             │
-admin UI, test hooks, MCP ──► control plane ────────────────────────────────┘
-eval runner ──► gateway
-```
+
+For the dashboard, open [/admin](https://168-144-117-50.sslip.io/admin) and press **Look around, read only**, or sign in with `tomato-reviewer`.
+
+| | Try this | You should see |
+|---|---|---|
+| M1 | `ask -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}'`, then add `"stream":true` | An answer, and which provider gave it in `X-Tomato-Provider` |
+| M2 | `ask -H "X-Tomato-Chaos: fail-provider=gemini" -d '...'`, then with `groq` | HTTP 200 from the other provider |
+| M3 | Make the key with `-d '{"rpm":2}'` and ask three times | 200, 200, then 429 `rate_limit_exceeded` |
+| M4 | Ask "What is the capital of Japan?", "Tell me the capital of Japan", "What is the capital of China?" | `X-Tomato-Cache`: miss, hit, miss |
+| M5 | Send a made-up phone number and ask for it back. Make a key with `-d '{"blocked_topics":["politics"]}'` and ask about voting | `[PHONE_1]` instead of the number. HTTP 400 `blocked_topic` |
+| M6 | **Evals** in `/admin`: open the finished run. **Prompts**: open `refund-claim` | v1 and v2 on two models by accuracy, latency and cost. Versions, differences and what was live when |
+| M7 | **Overview** and **Traces** in `/admin`. Look for the `X-Tomato-Trace-Id` of a request you made | p50, p95, errors and spend by team. Every attempt, token count and cost of your request |
+| M8 | [/agent](https://168-144-117-50.sslip.io/agent): pick Asha and press the first message | A ₹52.50 refund, with the model calls and tools beside the chat |
+| G1 | **Teams** in `/admin` | Policies, budgets, limits, keys and routes |
+| G2 | [Load test](#load-test) | Measured on another machine with a fake provider, not on the live site |
+| G3, A/B | **Experiments** in `/admin` | One shadow report and one A/B report |
+| MCP | [Connect an assistant](#ask-an-assistant-mcp) to the site's `/mcp` with `tomato-reviewer`, and ask which team spent the most today | Teams ranked by spend |
+| Hindi | Ask it to repeat "मेरा नंबर नौ आठ सात छह पाँच चार तीन दो एक शून्य है" | `[PHONE_1]` instead of the number |
+
+- **Read only:** promoting a prompt, starting an eval or changing a team needs the admin login. [Run it on your computer](#setup) to try those.
+- **Demo activity:** the `demo-*` teams, the eval run and the two experiments come from `scripts/demo_content.py`. It sends made-up requests to the real models, so the numbers are real but no users are behind them.
+- **Free plans:** the models have small limits. If you get a 503, wait a minute and try again.
+
+## Feature status
+
+Everything in the table is built. The last two columns say what it was tested on, as of 2026-12-27:
+
+- **Automated tests:** 284, all passing, with real Postgres and Redis but a fake model provider.
+- **Real models:** a scripted check of the running platform with Gemini and Groq passed all 28 of its checks, both with Docker Compose and as a single container. It tries each feature once or a few times. Ollama was tested separately, on a laptop with `qwen3:8b`.
+
+| | Feature | Automated tests | Real models |
+|---|---|---|---|
+| M1 | Chat completions, streaming, tools, team keys | Yes | Gemini, Groq. Ollama for the agent's tool calls |
+| M2 | Routing, fallback, chaos header | Yes | Each provider made to fail in turn: Gemini and Groq cover for each other |
+| M2 | Circuit breaker opening and closing | Yes | No |
+| M3 | Budgets and rate limits | Yes | Yes. Token counts compared with Gemini's |
+| M4 | Semantic cache | Yes | One repeat, one rewording and one other team |
+| M5 | Redaction, blocked topics, JSON schema output | Yes | Yes. The repair retry only in automated tests |
+| M6 | Prompt registry and evals | Yes | [One small eval](#eval-on-real-models): 2 prompt versions, 2 models, 8 cases |
+| M7 | Traces and dashboard | Yes | Yes |
+| M8 | Refund agent | Yes | Ollama: 13 of 13 chats right in three runs, with fixes tuned on those same chats. Gemini and Groq: one refund |
+| G1 | Admin UI | Its API and files | Opened on a running copy with fake models |
+| G2 | Load test, 50 streams | 41 to 44 ms of added time at p95 | No, fake provider only |
+| G3 | Shadow traffic with a report | Yes | One short run on the live site |
+| Bonus | MCP server | Yes, with the official MCP client | Needs no model |
+| Bonus | A/B routing | Yes | One short run of 8 requests on the live site, too few to compare models |
+| Bonus | Hindi personal data | Yes | Needs no model |
+
+### On the live site
+
+It has two real providers, Gemini (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`) and Groq (`gpt-oss-20b`, `gpt-oss-120b`, `qwen3.8-27b`), and no Ollama. `scripts/check_live.py` tested it from outside on 2026-12-27.
+
+- **Passed:** the pages, chat, streaming, tools, making each provider fail, rate limit and budget errors, the cache and its isolation between teams, blocked topics, JSON schema, the refund agent, and stored and redacted traces.
+- **Passed on a second try:** redaction. In the full run the model refused to repeat the personal data, so there was nothing to check. A reworded question then came back masked. The full script has not been run again since.
+- **Demo run:** `scripts/demo_content.py` ran once without errors. All 16 demo requests and all 32 eval calls were answered.
+- **Not tested there:** a load test.
+- **Small server:** 1 CPU and 512 MB, with every service in one process. In small samples with real providers, the gateway added 57 ms at p95 with the cache bypassed (13 requests), 103 ms on a cache miss (6) and 110 ms on a hit (23, most of them sent at once). So it does **not** meet the 50 ms target. The [load test](#load-test) result comes from a 4-core machine with a fake provider.
+
+### Eval on real models
+
+Run on the live site on 2026-12-27: the prompt `refund-claim` on `refund-claims-short`, 8 made-up complaints.
+
+| Prompt | Model | Passed | p50 | p95 | Average cost per case |
+|---|---|---|---|---|---|
+| v1 | `gemini-3.1-flash-lite` | 5 of 8 | 955 ms | 3,206 ms | ₹0.0064 |
+| v2 | `gemini-3.1-flash-lite` | 6 of 8 | 736 ms | 2,671 ms | ₹0.0112 |
+| v1 | `gpt-oss-20b` on Groq | 5 of 8 | 400 ms | 480 ms | ₹0.0067 |
+| v2 | `gpt-oss-20b` on Groq | 7 of 8 | 389 ms | 606 ms | ₹0.0100 |
+
+Version 2 passed more cases on both models and cost more. Eight cases are a hint and not proof, so nothing was promoted.
 
 ## Where each requirement is
 
@@ -35,7 +110,11 @@ eval runner ──► gateway
 | G3 | Shadow traffic | `tomato/gateway/shadow.py` | Experiments in `/admin` |
 | Bonus | MCP server, A/B routing, Hindi personal data | `tomato/control/mcp.py`, `tomato/gateway/experiments.py`, `tomato/common/spoken.py` | [MCP](#ask-an-assistant-mcp), [A/B](#try-a-candidate-model-on-real-traffic), [Hindi](#personal-data) |
 
-## Run it with Ollama
+## Setup
+
+This runs everything on your computer. [.env.example](.env.example) lists every setting with a comment.
+
+### Run it with Ollama
 
 You need Docker, and [Ollama](https://ollama.com) with at least one chat model pulled (`ollama pull llama3.2:3b`).
 
@@ -60,6 +139,19 @@ PROVIDERS_FILE=config/providers.mock.yaml docker compose --profile mock up --bui
 
 Providers, models and prices are in `config/providers.yaml`. Ollama has no list price, so it carries a small notional one that keeps budgets meaningful.
 
+## Test logins
+
+| Where | Login |
+|---|---|
+| Refund agent, `/agent` | None. Pick one of the demo customers |
+| Gateway, `/v1/*` | Make your own key: `curl -X POST https://168-144-117-50.sslip.io/api/eval/team` |
+| Admin UI, `/admin` | `tomato-reviewer`. It opens every page and can change nothing |
+| MCP, `/mcp` | `tomato-reviewer`, or a team key for that team only |
+
+These are for the [live site](https://168-144-117-50.sslip.io). `tomato-reviewer` is public on purpose. The site gives it to every visitor at `/guide`. It shows the redacted text of all requests to the site, and names and addresses are not redacted, so don't send real ones.
+
+To try promotion, budgets and other changes, [run the platform on your computer](#setup). There you choose `ADMIN_TOKEN` and `REVIEWER_TOKEN` in `.env`, and `EVAL_HOOKS_ENABLED=true` turns on the key endpoint.
+
 ## The refund agent
 
 A support agent that settles refunds on a mock orders database, at `/agent`. It is an ordinary team on the gateway, so each model call has a trace, grouped by chat. The model proposes a claim, and code decides the amount.
@@ -68,7 +160,7 @@ It needs a team key in `AGENT_API_KEY` and a model that supports tool calls. [ag
 
 ## Prompts, evals and the dashboard
 
-Open `/admin` on the control plane and sign in with `ADMIN_TOKEN`.
+Open `/admin` on the control plane and sign in with `ADMIN_TOKEN`, or with `REVIEWER_TOKEN` to look without changing anything.
 
 - **Overview**: p50 and p95 latency, error rate, spend by team, cache hits and breaker state.
 - **Traces**: every request with its provider attempts, tokens, cost and redacted text.
@@ -96,7 +188,7 @@ claude mcp add --transport http tomato http://localhost:8080/mcp --header "Autho
 
 | Token | Sees |
 |---|---|
-| `MCP_TOKEN` | Every team |
+| `MCP_TOKEN` or `REVIEWER_TOKEN` | Every team |
 | A team's API key | That team only |
 | `ADMIN_TOKEN` | Refused, so that an assistant never holds a token that can change things |
 
@@ -153,7 +245,7 @@ Evals, chaos tests and requests that the candidate can't take (too long, tools, 
 
 ## Load test
 
-The gateway adds **41 to 44 ms at p95** when 50 streams start at the same instant, each with a cache lookup that misses. That is under the 50 ms target. With the same 50 streams spread over time it adds about 14 ms.
+On a 4-core machine with a fake provider, the gateway adds **41 to 44 ms at p95** when 50 streams start at the same instant, each with a cache lookup that misses. That is under the 50 ms target. With the same 50 streams spread over time it adds about 14 ms.
 
 | 50 streams | p50 ms | p95 ms | p99 ms | p95 before tuning |
 |---|---|---|---|---|
@@ -167,7 +259,7 @@ The gateway adds **41 to 44 ms at p95** when 50 streams start at the same instan
 - **What is measured:** the time to the first token at the client, minus the time the provider took to send it. Provider time is exact, because the fake provider stamps each token and shares the machine's clock. Network and queueing on both sides count as overhead. Later tokens arrive about 1 ms (p95) after the provider sent them.
 - **Load:** 400 requests per row for bursts (8 rounds of 50) and about 460 to 500 for spread-out traffic (10 s). The table shows the worse of two runs, taken on 2026-12-25.
 - **Machine:** one 4-core cloud container (Intel Xeon, 2.1 GHz) running everything: 2 gateway processes as in `compose.yaml`, Postgres, Redis, the control plane, the trace worker, the fake provider and the load generator. The cached answers per team are in the hundreds to low thousands.
-- **One gateway process is not enough for this burst.** In a single run it added 49 ms with cache lookups and 68 ms with the cache bypassed. `tomato.allinone` runs one process.
+- **One gateway process is not enough for this burst.** In a single run it added 49 ms with cache lookups and 68 ms with the cache bypassed. `tomato.allinone` runs one process, and so does the [live site](#on-the-live-site).
 - **A burst finds few reworded questions in the cache.** Each needs an embedding, about 1.5 ms of CPU, and 50 at once don't fit in the 20 ms a request may wait. At most 11 of 400 were found, and the rest went to a model. Spread out, all 500 were. Exact repeats are always found. `CACHE_WAIT_MS` trades one for the other.
 - **At 500 streams** on the same machine no request failed, but the added p95 grew to 451 ms for bursts with cache lookups. [What breaks first at 10x](docs/WALKTHROUGH.md#4-what-breaks-first-at-10x-traffic) has the numbers.
 
@@ -191,15 +283,15 @@ DATABASE_URL=... REDIS_URL=... uv run python scripts/load_test.py
 - A shadow run can't compare the tool calls of a streamed answer.
 - `n` above 1 is refused.
 
-## Before hosting it
+## Hosting
 
-Not done yet. When it is:
+[deploy/README.md](deploy/README.md) puts the platform on one Ubuntu server with HTTPS, in one command. Before you do:
 
-- Run at least two gateway processes, as `compose.yaml` does, and repeat the load test there. The Dockerfile's default command runs everything in one process.
-- Set `ADMIN_TOKEN` and `MCP_TOKEN` to different long random values.
-- Set `EVAL_HOOKS_ENABLED=true` for the challenge's tests. Anyone can then create a team that spends up to ₹100, so turn it off afterwards.
-- Set up at least two providers that the host can really reach. Compose always turns Ollama on; if the host has none, set `DOCKER_OLLAMA_BASE_URL=` (empty) in `.env`, or it is offered as a provider that can't answer.
-- Compose listens on `127.0.0.1` only and Caddy does no HTTPS, so put a proxy with HTTPS in front.
+- **Size.** With 2 GB of memory or more, each service runs on its own, with two gateway processes. With less, everything shares one process. That is slower under load, as on the live site.
+- **Tokens.** `ADMIN_TOKEN` and `MCP_TOKEN` get different random values on the server. Set `REVIEWER_TOKEN` in your `.env` only if you mean to share it. Whoever has it sees the redacted text of every team's requests.
+- **Test hooks.** They are on. Anyone can then create a team that spends up to ₹100, so turn off `EVAL_HOOKS_ENABLED` when you no longer need them.
+- **Providers.** Set up two that the server can reach. For Compose without Ollama, set `DOCKER_OLLAMA_BASE_URL=` (empty) in `.env`, or it is offered as a provider that can't answer. `deploy.sh` does this.
+- **Backups.** There are none.
 
 ## Develop
 
@@ -211,3 +303,19 @@ uv run pytest
 ```
 
 The tests start the real services with fake providers. They wipe both databases, which need pgvector, and Redis databases 5 and 9. To use other addresses, set `TEST_DATABASE_URL`, `TEST_REDIS_URL`, `OPS_TEST_DATABASE_URL` and `OPS_TEST_REDIS_URL`.
+
+## AI usage log
+
+This project was built with Claude (Claude Opus 5.6 in Claude Code), directed by Yajnesh. Claude wrote the code, the tests and the documentation, this log included.
+
+| Date | What Claude did | What Yajnesh did |
+|---|---|---|
+| 25 Dec | Planned the work and wrote the gateway, control plane, prompt registry, evals, dashboard and refund agent | Gave the brief, created the repository, asked Claude to run the build from setup to hosting, and chose Ollama as the main provider with Gemini second |
+| 25 Dec | Added shadow traffic, A/B routing, the MCP server and Hindi redaction. Load-tested the gateway and tuned it | |
+| 25 and 26 Dec | Tested against real Gemini and real Ollama. Fixed what that showed, and the wrong cache answers found while writing the docs | Supplied the Gemini key and a Mac running Ollama |
+| 27 Dec | Checked the history for secrets, added the read-only login, wrote ARCHITECTURE.md, put the site online and tested with real Gemini and Groq | Shared the submission checklist and the Mac those tests ran on |
+
+- **How it was split:** several Claude sessions worked in parallel on separate branches, and one coordinated them. That session decided to merge the pull requests, so no person reviewed the code line by line before it was merged.
+- **What Claude decided:** the technical design, and the refund policy, because the brief gives none.
+- **How it was checked:** automated tests, runs against real models as listed under [Feature status](#feature-status), and a load test. Claude also wrote the tests and the example questions for the cache, so they are not independent proof.
+- **In the product:** models also run inside the platform: the refund agent, the blocked-topics check, JSON repair and the optional judge in shadow runs.

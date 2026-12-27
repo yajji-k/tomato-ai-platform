@@ -124,3 +124,13 @@ dialog::backdrop { background: rgba(0, 0, 0, .4); }
   #signout { margin-left: auto; }
   main { padding: 16px 14px 48px; }
 }
+
+.hint { display: flex; flex-wrap: wrap; gap: 6px 20px; justify-content: space-between; background: var(--wash); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; }
+.hint span { flex: 1 1 420px; max-width: 95ch; }
+.guide { max-width: 860px; }
+.guide ol, .guide ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.guide h2 small { color: var(--ink-2); font-weight: 500; margin-left: 6px; }
+.guide h2.part { font-size: 18px; margin-top: 12px; }
+.result { display: grid; gap: 10px; border-top: 1px solid var(--grid); padding-top: 12px; }
+.result .step { display: grid; gap: 4px; }
+.result pre { max-height: 220px; }

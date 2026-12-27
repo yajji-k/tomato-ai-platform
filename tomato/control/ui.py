@@ -1,12 +1,15 @@
-"""Serves the front page at / and the admin UI at /admin: plain files, no build step.
+"""Serves the front page at /, the test guide at /guide and the admin UI at /admin: plain files, no
+build step.
 
-The data behind /admin needs the admin token.
+The data behind /admin needs the admin token, or the reviewer token to read it.
 """
 
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
+
+from tomato.common.settings import get_settings
 
 router = APIRouter(include_in_schema=False)
 STATIC = Path(__file__).parent / "static"
@@ -23,6 +26,23 @@ HEADERS = {
 @router.get("/")
 async def home() -> FileResponse:
     return FileResponse(FILES["home.html"])
+
+
+@router.get("/guide")
+async def guide() -> FileResponse:
+    return FileResponse(FILES["guide.html"], headers=HEADERS)
+
+
+@router.get("/api/guide")
+async def guide_facts(request: Request) -> dict:
+    """What the guide needs to run its examples. The reviewer login is given out only while the
+    public test hooks are on, so a private installation never publishes it."""
+    settings = get_settings()
+    return {
+        "test_hooks": settings.eval_hooks,
+        "reviewer_token": (settings.reviewer_token or None) if settings.eval_hooks else None,
+        "providers": request.app.state.registry.names,
+    }
 
 
 @router.get("/admin")

@@ -84,7 +84,9 @@ Test hooks, only when `EVAL_HOOKS_ENABLED=true`, no auth:
 - `POST /api/eval/team`, optional `{"rpm", "budget_inr", "blocked_topics"}` → `{"api_key"}`
 - `GET /api/eval/providers` → `{"providers": [...]}`
 
-Admin, `Authorization: Bearer $ADMIN_TOKEN`:
+The front page is `/` and the judge's guide is `/guide`. `GET /api/guide`, no auth → `{"test_hooks", "reviewer_token", "providers"}`. `reviewer_token` is null unless `EVAL_HOOKS_ENABLED=true` and `REVIEWER_TOKEN` is set.
+
+Admin, `Authorization: Bearer $ADMIN_TOKEN`. `REVIEWER_TOKEN` also works for every `GET` here and gets a 403 for anything else:
 
 - `GET|POST /api/admin/teams`, `GET|PATCH|DELETE /api/admin/teams/{id}`
 - `GET|POST /api/admin/teams/{id}/keys` (the key is shown once), `PATCH|DELETE /api/admin/keys/{id}`
@@ -115,7 +117,7 @@ Dashboard: `GET /api/admin/metrics?range=1h|24h|7d|30d&team_id`. The UI is at `/
 
 `python -m tomato.control.seed [directory]` loads prompts and datasets from JSON files, by default `agent/seed/`. It never changes a name that exists.
 
-MCP: `/mcp`, streamable HTTP, stateless, read only (`tomato/control/mcp.py`). `Authorization: Bearer` takes `MCP_TOKEN`, which sees every team, or a team key, which sees that team only. `ADMIN_TOKEN` is refused. Tools: `spend_by_team`, `usage_report`, `list_teams`, `find_traces`, `get_trace`, `live_prompts`, `provider_health`. None returns message text or a provider's error text.
+MCP: `/mcp`, streamable HTTP, stateless, read only (`tomato/control/mcp.py`). `Authorization: Bearer` takes `MCP_TOKEN` or `REVIEWER_TOKEN`, which see every team, or a team key, which sees that team only. `ADMIN_TOKEN` is refused. Tools: `spend_by_team`, `usage_report`, `list_teams`, `find_traces`, `get_trace`, `live_prompts`, `provider_health`. None returns message text or a provider's error text.
 
 `/agent` belongs to the refund agent. Add a new API as a FastAPI router in its own file under `tomato/control/` and include it in `tomato/control/app.py`.
 

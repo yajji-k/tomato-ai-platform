@@ -136,6 +136,7 @@ async def test_tokens(control, admin_team):
 
     team_id, key = await admin_team()
     assert await status(key) == 200 and await status("test-mcp") == 200
+    assert await status("test-reviewer") == 200
     # The admin token can change things, so it is not for assistants.
     for bad in (None, "nope", "test-admin"):
         assert await status(bad) == 401

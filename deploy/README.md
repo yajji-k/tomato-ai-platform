@@ -16,6 +16,14 @@ On the first run `server.sh` installs Docker, opens only SSH and the web ports, 
 
 `EVAL_HOOKS_ENABLED` is on, for the challenge's tests: anyone can create a team that spends up to ₹100. There is no backup of the database.
 
+## Fill it with demo activity
+
+```sh
+ADMIN_TOKEN=... python scripts/demo_content.py https://<site>
+```
+
+It sends about 60 made-up requests to the real models, so that the dashboard, an eval run and two experiments have something to show. It runs once.
+
 ## On a free host
 
 The image's default command runs everything in one process, with its own Redis when `REDIS_URL` is not set. It used about 160 MB of memory in a test with 512 MB and a tenth of a CPU, and passed `scripts/check_live.py`. It needs Postgres with pgvector somewhere else, in `DATABASE_URL`. Set `DB_POOL_MAX=2` if that database allows few connections, and `CACHE_WAIT_MS=150` because the CPU is slow.

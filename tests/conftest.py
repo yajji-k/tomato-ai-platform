@@ -25,6 +25,7 @@ ENV = {
     "DATABASE_URL": DB,
     "REDIS_URL": REDIS,
     "ADMIN_TOKEN": "test-admin",
+    "REVIEWER_TOKEN": "test-reviewer",
     "MCP_TOKEN": "test-mcp",
     "EVAL_HOOKS_ENABLED": "true",
     "PROVIDERS_FILE": str(ROOT / "config" / "providers.mock.yaml"),

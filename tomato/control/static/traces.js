@@ -43,7 +43,13 @@ export async function traces(ctx) {
 }
 
 export async function traceDetail(ctx, id) {
-  const t = await api(`traces/${encodeURIComponent(id)}`);
+  // A trace is stored a moment after its answer, so a link opened at once may be early.
+  const read = (tries) => api(`traces/${encodeURIComponent(id)}`).catch(async (error) => {
+    if (error.status !== 404 || !tries) throw error;
+    await new Promise((done) => setTimeout(done, 1000));
+    return read(tries - 1);
+  });
+  const t = await read(3);
   const facts = [
     ["Status", h("span", {}, tag(t.status), ` HTTP ${t.http_status}${t.error_code ? `, ${t.error_code}` : ""}`)],
     ["Team", t.team_name ?? "deleted team"],

@@ -21,6 +21,10 @@ export const token = {
   clear: () => sessionStorage.removeItem(TOKEN),
 };
 
+let facts;
+/** What the server tells every visitor: the read-only login, if it is public, and the providers. */
+export const guide = () => (facts ??= fetch("/api/guide").then((r) => r.json()).catch(() => ({})));
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -130,4 +134,4 @@ export const fmt = {
 };
 
 const LEVEL = { ok: "good", done: "good", closed: "good", running: "good", error: "critical", failed: "critical", open: "critical", blocked: "warning", rate_limited: "warning", budget_exceeded: "warning", half_open: "warning", cancelled: "" };
-export const tag = (state) => h("span", { class: `tag ${LEVEL[state] ?? ""}` }, state.replaceAll("_", " "));
+export const tag = (state, text = state.replaceAll("_", " ")) => h("span", { class: `tag ${LEVEL[state] ?? ""}` }, text);
