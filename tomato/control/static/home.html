@@ -3,19 +3,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato AI Platform</title>
+<link rel="icon" href="/admin/icon.svg">
+<link rel="stylesheet" href="/admin/shared.css">
+<script src="/admin/theme.js"></script>
+<script src="/admin/tips.js" defer></script>
 <style>
-  :root { color-scheme: light dark; }
+  body { background: light-dark(#fff, #121212); color: light-dark(#1a1a1a, #ececec); }
+  a { color: light-dark(#1b64be, #6aabf1); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; }
   h1 { line-height: 1.2; }
   pre { overflow-x: auto; padding: 1rem; border: 1px solid #8886; border-radius: 8px; font-size: 14px; }
   li { margin: .5rem 0; }
 </style>
-<h1>Tomato AI Platform</h1>
-<p>One OpenAI-compatible gateway for every team's LLM calls, with routing, fallback, budgets, caching, guardrails and traces.</p>
-<p><strong><a href="/guide">Judge's guide: try every feature, one button each</a></strong></p>
+<header><h1>Tomato AI Platform</h1><theme-switch></theme-switch></header>
+<p>One <span class="term" tabindex="0" data-tip="Any app or library made for OpenAI's API works with it. Only the address and the key change.">OpenAI-compatible</span> <span class="term" tabindex="0" data-tip="One front door to many AI providers. Apps call it instead of each provider, so rules, costs and outages are handled in one place.">gateway</span> for every team's <span class="term" tabindex="0" data-tip="Large language model: the kind of AI that reads and writes text.">LLM</span> calls, with
+  <span class="term" tabindex="0" data-tip="Picks a model for each request: the cheapest, the fastest or the best, as the team chose.">routing</span>,
+  <span class="term" tabindex="0" data-tip="When a provider fails, another one answers, so users don't notice the outage.">fallback</span>,
+  <span class="term" tabindex="0" data-tip="A limit in rupees or tokens for each team. It stops surprise bills.">budgets</span>,
+  <span class="term" tabindex="0" data-tip="Reuses an earlier answer when the same question comes again, even in other words. That is fast and costs nothing.">caching</span>,
+  <span class="term" tabindex="0" data-tip="Hide phone numbers and other personal data, refuse blocked topics and check the shape of answers.">guardrails</span> and
+  <span class="term" tabindex="0" data-tip="A record of each request: who answered, how long it took and what it cost.">traces</span>.</p>
+<p><small>Hover over, tab to or tap a dotted word to see what it means. It works on every page.</small></p>
+<p><strong><a href="/guide" data-tip="The best place to start. Each button runs a real request and says if the feature did its job.">Judge's guide: try every feature, one button each</a></strong></p>
 <ul>
-  <li><a href="/agent">Refund agent</a>: chat with a support agent that runs through the gateway</li>
-  <li><a href="/admin">Admin dashboard</a>: spend, latency, traces, prompts and evals (one click to look around)</li>
+  <li><a href="/agent" data-tip="Pick a made-up customer, complain about an order, and watch each step the AI takes.">Refund agent</a>: chat with a support agent that runs through the gateway</li>
+  <li><a href="/admin" data-tip="What the people who run the platform see. A read-only login is one click away.">Admin dashboard</a>: spend, latency, traces, prompts and evals (one click to look around)</li>
   <li><a href="https://github.com/yajji-k/tomato-ai-platform">Source code and documentation</a></li>
 </ul>
 <h2>Call the API</h2>

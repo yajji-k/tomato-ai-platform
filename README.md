@@ -171,6 +171,8 @@ Open `/admin` on the control plane and sign in with `ADMIN_TOKEN`, or with `REVI
 - **Evals**: run prompt versions against models and compare accuracy, latency and cost.
 - **Experiments**: shadow runs and A/B tests of a candidate model, with their reports.
 
+Every page has a light and dark mode, and a dotted word explains itself on hover, Tab or tap. The explanations are in `tomato/control/static/terms.js`.
+
 Two background processes do the work:
 
 ```

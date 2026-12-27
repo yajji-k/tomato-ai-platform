@@ -1,0 +1,18 @@
+/* The light/dark switch and the explanations, for every page. See theme.js and tips.js. */
+:root { color-scheme: light dark; }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+
+.term { text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 3px; cursor: help; }
+.tag[data-tip] { cursor: help; }
+button[data-tip] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+#explain { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: 8px 11px; border: 0; border-radius: 8px; background: light-dark(#1f1f1f, #f0f0f0); color: light-dark(#f7f7f7, #1a1a1a); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); font: 400 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: left; white-space: normal; pointer-events: none; }
+
+theme-switch { display: inline-flex; flex: none; }
+theme-switch button { position: relative; display: flex; align-items: center; justify-content: space-between; width: 54px; height: 28px; padding: 0 6px; border: 1px solid light-dark(#8a8a8a, #7d7d7d); border-radius: 14px; background: light-dark(#ececec, #2c2c2c); color: light-dark(#333, #e5e5e5); cursor: pointer; }
+theme-switch button:hover { background: light-dark(#dfdfdf, #3a3a3a); }
+theme-switch button::before { content: ""; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: light-dark(#fff, #111); box-shadow: 0 1px 3px rgba(0, 0, 0, .35); transition: transform .15s; }
+theme-switch button[aria-checked=true]::before { transform: translateX(26px); }
+theme-switch svg { position: relative; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { theme-switch button::before { transition: none; } }

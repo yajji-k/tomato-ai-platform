@@ -1,4 +1,5 @@
-import { act, api, check, confirmDelete, dialog, field, fmt, h, select, table, tag, toast } from "./lib.js";
+import { act, api, check, confirmDelete, dialog, field, fmt, h, select, table, tag, term, toast } from "./lib.js";
+import { TERMS } from "./terms.js";
 
 const EXAMPLE = [{ name: "late order", variables: { message: "My order came 2 hours late" }, expected: { json: { reason: "late" } } }];
 
@@ -16,7 +17,7 @@ function datasetForm(done) {
     done();
   }) },
   field("Name", name),
-  field("Cases (JSON list). expected takes equals, contains, not_contains or json", cases),
+  field("Cases (JSON list). expected takes equals, contains, not_contains or json", cases, TERMS.dataset),
   h("div", {}, h("button", { class: "main" }, "Create dataset")));
 }
 
@@ -49,7 +50,7 @@ async function runForm(done) {
       const run = await api("evals/runs", { method: "POST", body: { dataset: dataset.value, prompt: prompt.value, versions: ticked(versions).map(Number), models: ticked(models) } });
       done(run);
     }),
-  }, field("Dataset", dataset), field("Prompt", prompt), versions, models, size, h("div", {}, h("button", { class: "main" }, "Start run")));
+  }, field("Dataset", dataset, TERMS.dataset), field("Prompt", prompt, "The prompt whose versions are compared."), versions, models, size, h("div", {}, h("button", { class: "main" }, "Start run")));
 }
 
 const OPEN = new Set(["queued", "running"]);
@@ -60,20 +61,20 @@ export async function evals(ctx) {
   const list = h("div");
   const draw = (rows) => list.replaceChildren(table([
     ["Started", (r) => h("a", { href: `#/evals/${r.id}` }, fmt.day(r.created_at)), "nowrap"],
-    ["Prompt", (r) => `${r.prompt} ${r.versions.map((v) => `v${v}`).join(", ")}`],
-    ["Models", (r) => r.models.join(", ")],
-    ["Dataset", (r) => r.dataset],
-    ["Status", progress],
+    ["Prompt", (r) => `${r.prompt} ${r.versions.map((v) => `v${v}`).join(", ")}`, null, "The prompt that was tested, and which of its versions."],
+    ["Models", (r) => r.models.join(", "), null, "The models that answered the examples."],
+    ["Dataset", (r) => r.dataset, null, TERMS.dataset],
+    ["Status", progress, null, "How far the run is. Runs work in the background, one after the other."],
   ], rows, "No runs yet."));
   draw(runs);
   ctx.every(3000, async () => draw((await api("evals/runs")).runs));
   ctx.root.append(
-    h("div", { class: "head" }, h("h1", {}, "Evals"), h("button", { class: "main", onclick: act(async () => {
+    h("div", { class: "head" }, h("h1", {}, term("Evals", TERMS.evals)), h("button", { class: "main", "data-tip": "Choose a prompt, its versions, the models and a dataset, then compare them.", onclick: act(async () => {
       const box = dialog("New eval run", await runForm((run) => { box.close(); location.hash = `#/evals/${run.id}`; }));
     }) }, "New run")),
-    h("section", { class: "panel" }, h("h2", {}, "Runs"), list),
+    h("section", { class: "panel" }, h("h2", {}, term("Runs", "Each run tries every chosen prompt version on every chosen model, with the same cases. Open one to compare them.")), list),
     h("section", { class: "panel" },
-      h("div", { class: "head" }, h("h2", {}, "Datasets"), h("button", { onclick: () => {
+      h("div", { class: "head" }, h("h2", {}, term("Datasets", TERMS.dataset)), h("button", { "data-tip": "Add a list of example questions and the answers they should get.", onclick: () => {
         const box = dialog("New dataset", datasetForm(() => { box.close(); ctx.reload(); }));
       } }, "New dataset")),
       table([
@@ -83,7 +84,7 @@ export async function evals(ctx) {
             h("form", { method: "dialog" }, h("button", {}, "Close")));
         }) }, d.name)],
         ["Description", (d) => d.description],
-        ["Cases", (d) => fmt.n(d.cases), "num"],
+        ["Cases", (d) => fmt.n(d.cases), "num", "How many example questions it has."],
         ["", (d) => h("button", { class: "quiet danger", onclick: () => confirmDelete(d.name, "Its past runs and their results go too.", async () => {
           await api(`evals/datasets/${encodeURIComponent(d.name)}`, { method: "DELETE" });
           ctx.reload();
@@ -128,23 +129,23 @@ function drawRun(run, ctx) {
         ctx.reload();
       }) }, "Cancel run"))),
     run.error && h("p", {}, run.error),
-    h("section", { class: "panel" }, h("h2", {}, "Comparison"),
+    h("section", { class: "panel" }, h("h2", {}, term("Comparison", "One line for each pair of a model and a prompt version. All of them answered the same cases.")),
       h("p", { class: "sub" }, "The best value in each column is bold. Accuracy is the share of answered cases that passed every check. Calls with no usable answer are under Errors."),
       table([
-        ["Model", (s) => s.model],
-        ["Version", (s) => `v${s.prompt_version}`],
-        ["Accuracy", (s) => cell(s.accuracy, most, s.accuracy === null ? "–" : `${fmt.pct(s.accuracy)} (${s.passed}/${s.answered})`), "num"],
-        ["Errors", (s) => fmt.n(s.errors), "num"],
-        ["Latency p50", (s) => cell(s.p50_ms, least("p50_ms"), fmt.ms(s.p50_ms)), "num"],
-        ["Latency p95", (s) => cell(s.p95_ms, least("p95_ms"), fmt.ms(s.p95_ms)), "num"],
-        ["Cost per call", (s) => cell(s.avg_cost_inr, least("avg_cost_inr"), fmt.inr(s.avg_cost_inr)), "num"],
-        ["Total cost", (s) => fmt.inr(s.cost_inr), "num"],
+        ["Model", (s) => s.model, null, TERMS.model],
+        ["Version", (s) => `v${s.prompt_version}`, null, "The version of the prompt."],
+        ["Accuracy", (s) => cell(s.accuracy, most, s.accuracy === null ? "–" : `${fmt.pct(s.accuracy)} (${s.passed}/${s.answered})`), "num", "Share of answers that passed every check. In brackets: passed / answered."],
+        ["Errors", (s) => fmt.n(s.errors), "num", "Calls that gave no answer to score, for example because the provider's free plan ran out."],
+        ["Latency p50", (s) => cell(s.p50_ms, least("p50_ms"), fmt.ms(s.p50_ms)), "num", TERMS.p50],
+        ["Latency p95", (s) => cell(s.p95_ms, least("p95_ms"), fmt.ms(s.p95_ms)), "num", TERMS.p95],
+        ["Cost per call", (s) => cell(s.avg_cost_inr, least("avg_cost_inr"), fmt.inr(s.avg_cost_inr)), "num", "Average price of one answer, from its tokens and the model's list price."],
+        ["Total cost", (s) => fmt.inr(s.cost_inr), "num", "What all calls on this line cost."],
       ], run.summary, "Waiting for the first answers."),
       run.status === "done" && h("div", { class: "row" }, run.versions.map((v) => h("button", { onclick: act(async () => {
         await api(`prompts/${encodeURIComponent(run.prompt)}/promote`, { method: "POST", body: { version: v } });
         toast(`${run.prompt} v${v} is live`);
-      }) }, `Promote v${v} to production`)))),
-    combos.length > 0 && h("section", { class: "panel" }, h("h2", {}, "Case by case"),
+      }), "data-tip": "Make this the version apps get, at once and without a deploy." }, `Promote v${v} to production`)))),
+    combos.length > 0 && h("section", { class: "panel" }, h("h2", {}, term("Case by case", "Each row is one example, each column one version and model. Pick a result to read the answer and its checks. In a fail, the percentage is the share of checks that passed.")),
       table([
         ["Case", (c) => `${c.position}${c.name ? `. ${c.name}` : ""}`],
         ...combos.map(([model, version]) => [`v${version}, ${model}`, (c) => {

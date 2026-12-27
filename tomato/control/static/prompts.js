@@ -1,4 +1,5 @@
-import { act, api, confirmDelete, dialog, field, fmt, h, select, table, toast } from "./lib.js";
+import { act, api, confirmDelete, dialog, field, fmt, h, select, table, term, toast } from "./lib.js";
+import { TERMS } from "./terms.js";
 
 const VERSION_HELP = "Write {{name}} where a value goes. A saved version never changes; edits make a new one.";
 
@@ -26,7 +27,7 @@ function versionForm(from, submit, label, extra = []) {
   }) },
   h("p", { class: "sub" }, VERSION_HELP), extra, list,
   h("div", {}, h("button", { type: "button", onclick: () => add() }, "Add message")),
-  field("Model or route", model), field("Parameters (JSON), such as temperature", params), field("Note", note),
+  field("Model or route", model, "Which model runs this prompt. auto lets the team's policy choose."), field("Parameters (JSON), such as temperature", params, "Settings sent to the model. A low temperature gives steadier answers, a high one more varied answers."), field("Note", note, "Shown in the list of versions, so others know why it changed."),
   h("div", {}, h("button", { class: "main" }, label)));
 }
 
@@ -42,12 +43,12 @@ export async function prompts(ctx) {
     }, "Create prompt", [field("Name", name), field("Description", description)]));
   };
   ctx.root.append(
-    h("div", { class: "head" }, h("h1", {}, "Prompts"), h("button", { class: "main", onclick: create }, "New prompt")),
+    h("div", { class: "head" }, h("h1", {}, term("Prompts", TERMS.prompt)), h("button", { class: "main", onclick: create, "data-tip": "Add a prompt to the registry, as version 1." }, "New prompt")),
     h("section", { class: "panel" }, table([
-      ["Prompt", (p) => h("a", { href: `#/prompts/${encodeURIComponent(p.name)}` }, p.name)],
+      ["Prompt", (p) => h("a", { href: `#/prompts/${encodeURIComponent(p.name)}` }, p.name), null, "The name an app asks for. Pick one to see its versions."],
       ["Description", (p) => p.description],
-      ["In production", (p) => p.labels.production ? `v${p.labels.production}` : "none"],
-      ["Latest", (p) => `v${p.latest}`],
+      ["In production", (p) => p.labels.production ? `v${p.labels.production}` : "none", null, TERMS.production],
+      ["Latest", (p) => `v${p.latest}`, null, "The newest version. It is not live until someone promotes it."],
     ], list, "No prompts yet.")));
 }
 
@@ -91,15 +92,15 @@ export async function promptDetail(ctx, name) {
       : [...v.messages.map((m) => h("div", {}, h("div", { class: "role" }, m.role), h("pre", {}, m.content))),
         h("dl", {},
           h("dt", {}, "Model"), h("dd", {}, v.model),
-          h("dt", {}, "Variables"), h("dd", {}, v.variables.join(", ") || "none"),
-          h("dt", {}, "Parameters"), h("dd", {}, Object.keys(v.params).length ? h("pre", {}, JSON.stringify(v.params, null, 2)) : "none"))]));
+          h("dt", {}, term("Variables", "Blanks in the text, written {{name}}. The app fills them in for each request.")), h("dd", {}, v.variables.join(", ") || "none"),
+          h("dt", {}, term("Parameters", "Settings sent to the model along with the text.")), h("dd", {}, Object.keys(v.params).length ? h("pre", {}, JSON.stringify(v.params, null, 2)) : "none"))]));
   };
   left.onchange = right.onchange = draw;
   draw();
 
   ctx.root.append(
     h("div", { class: "head" }, h("div", {}, h("h1", {}, p.name), h("p", { class: "sub" }, p.description)), h("div", { class: "row" },
-      h("button", { class: "main", onclick: () => {
+      h("button", { class: "main", "data-tip": "Edit a copy of the version chosen below. It is not live until you promote it.", onclick: () => {
         const box = dialog("New version", versionForm(byNumber.get(right.value), async (version) => {
           const made = await api(`${path}/versions`, { method: "POST", body: version });
           box.close();
@@ -111,17 +112,17 @@ export async function promptDetail(ctx, name) {
         await api(path, { method: "DELETE" });
         location.hash = "#/prompts";
       }) }, "Delete"))),
-    h("section", { class: "panel" }, h("h2", {}, "Versions"), table([
-      ["Version", (v) => h("span", {}, `v${v.version} `, v.version === live && h("span", { class: "live" }, "production")), "nowrap"],
-      ["Note", (v) => v.note || "–"],
-      ["Model", (v) => v.model],
+    h("section", { class: "panel" }, h("h2", {}, term("Versions", "A saved version never changes, so results can always be traced to the exact text. An edit makes a new version.")), table([
+      ["Version", (v) => h("span", {}, `v${v.version} `, v.version === live && h("span", { class: "live", "data-tip": TERMS.production }, "production")), "nowrap"],
+      ["Note", (v) => v.note || "–", null, "What the author said about this version."],
+      ["Model", (v) => v.model, null, "The model or route this version asks for. auto lets the team's policy choose."],
       ["Created", (v) => fmt.day(v.created_at), "nowrap"],
-      ["", (v) => v.version === live ? "" : h("button", { onclick: promote(v.version) }, v.version < live ? "Roll back to this" : "Promote")],
+      ["", (v) => v.version === live ? "" : h("button", { onclick: promote(v.version), "data-tip": "Make this the version apps get, at once and without a deploy." }, v.version < live ? "Roll back to this" : "Promote")],
     ], p.versions)),
-    h("section", { class: "panel" }, h("div", { class: "row" }, h("h2", {}, "Content of"), right, "compared with", left), shown),
-    h("section", { class: "panel" }, h("h2", {}, "What was live when"), table([
+    h("section", { class: "panel" }, h("div", { class: "row" }, h("h2", {}, "Content of"), right, term("compared with", "Pick a version here to see the difference line by line. Green lines were added, red lines removed."), left), shown),
+    h("section", { class: "panel" }, h("h2", {}, term("What was live when", "Every promotion and rollback, newest first. It answers “which prompt was live at that time?”")), table([
       ["Time", (x) => fmt.time(x.at), "nowrap"],
-      ["Label", (x) => x.label],
+      ["Label", (x) => x.label, null, "Apps ask for a label, not a version number. Promoting moves the label production to another version."],
       ["Change", (x) => x.from_version ? `v${x.from_version} to v${x.to_version}` : `v${x.to_version} set`],
     ], p.history)));
 }

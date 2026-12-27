@@ -1,4 +1,4 @@
-import { fmt, h } from "./lib.js";
+import { fmt, h, term } from "./lib.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const HEIGHT = 190;
@@ -31,7 +31,7 @@ const timeLabel = (t, bucketS) => (bucketS >= 14400 ? fmt.date(t) : fmt.clock(t)
  * One chart over time. `series`: [{name, color, get(point)}]. kind "line" leaves gaps where there
  * is no value; kind "columns" takes one series.
  */
-export function timeChart({ title, note, points, bucketS, series, format, kind = "line", max }) {
+export function timeChart({ title, tip: about, note, points, bucketS, series, format, kind = "line", max }) {
   const holder = h("div", { class: "chart", tabIndex: 0, role: "group", "aria-label": `${title}. Use the arrow keys to read values.` });
   const tip = document.getElementById("tip");
   const values = points.flatMap((p) => series.map((c) => c.get(p))).filter((v) => v !== null);
@@ -124,8 +124,8 @@ export function timeChart({ title, note, points, bucketS, series, format, kind =
 
   return h("section", { class: "panel" },
     h("div", { class: "head" },
-      h("h2", {}, title),
-      series.length > 1 && h("div", { class: "keys" }, series.map((c) => h("span", {}, h("i", { color: c.color }), c.name)))),
+      h("h2", {}, term(title, about)),
+      series.length > 1 && h("div", { class: "keys" }, series.map((c) => h("span", {}, h("i", { color: c.color }), term(c.name, c.tip))))),
     note && h("p", { class: "sub" }, note),
     values.some((v) => v > 0) || (kind === "line" && values.length) ? [holder, data] : h("p", { class: "empty" }, "No data in this period."));
 }
